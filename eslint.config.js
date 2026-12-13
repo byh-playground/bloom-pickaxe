@@ -1,0 +1,17 @@
+import globals from 'globals';
+
+export default [
+    { ignores: ['src/vendor/**', 'scripts/vendor/**', '_site/**'] },
+    {
+        files: ['src/**/*.js'],
+        languageOptions: { globals: globals.browser },
+        rules: { 'no-undef': 'error', 'no-unused-vars': ['warn', { args: 'none' }] },
+    },
+    {
+        files: ['server/**/*.js', 'scripts/**/*.mjs', 'test/**/*.js'],
+        languageOptions: {
+            globals: { ...globals.node, ...globals.browser, WebSocketPair: 'readonly' },
+        },
+        rules: { 'no-undef': 'error', 'no-unused-vars': ['warn', { args: 'none' }] },
+    },
+];

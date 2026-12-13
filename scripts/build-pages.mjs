@@ -1,0 +1,87 @@
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { VERSION, GAMEKIT_VERSION } from '../src/version.js';
+import { MINE_COMPATIBILITY } from '../src/online/network-settings.js';
+
+if (MINE_COMPATIBILITY.version !== VERSION)
+    throw Error('Pages and mine compatibility must use the same game version');
+// Publish the exact client contract to the reusable Worker job. The live check runs after deployment.
+const healthUrl = readFileSync('index.html', 'utf8').match(
+    /<meta\s+name="pickaxe-multiplayer-health"\s+content="([^"]+)"/u,
+)?.[1];
+const workerName = readFileSync('wrangler.toml', 'utf8').match(/^name\s*=\s*"([a-z0-9-]+)"/mu)?.[1];
+if (!workerName || healthUrl !== 'https://' + workerName + '.byh-playground.workers.dev/health') {
+    throw Error('The Pickaxe client and Wrangler must target the same Worker');
+}
+if (process.env.GITHUB_OUTPUT) {
+    const { protocol, version } = MINE_COMPATIBILITY;
+    appendFileSync(
+        process.env.GITHUB_OUTPUT,
+        ['protocol=' + protocol, 'version=' + version, 'health_url=' + healthUrl, ''].join('\n'),
+    );
+}
+
+const sha =
+    process.env.GITHUB_SHA ||
+    execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Expected a full Git commit SHA');
+const when = execFileSync('git', ['show', '-s', '--format=%ct', sha], { encoding: 'utf8' }).trim();
+const stamp = new Date(Number(when) * 1000).toISOString().replace(/[-:]/g, '').replace('.000', '');
+const manifest = JSON.parse(readFileSync('bloom-game.json', 'utf8'));
+if (manifest.nightly) throw new Error('Nightly is set only in a published artifact');
+const lock = JSON.parse(readFileSync('gamekit.lock.json', 'utf8'));
+if (lock.version !== GAMEKIT_VERSION) throw Error('Inconsistent GameKit version');
+for (const [directory, entries] of [
+    ['src/vendor/gamekit', lock.modules],
+    ['scripts/vendor/gamekit', lock.tools],
+]) {
+    for (const { file, sha256 } of Object.values(entries)) {
+        const digest = createHash('sha256')
+            .update(readFileSync(directory + '/' + file))
+            .digest('hex');
+        if (digest !== sha256) throw Error('GameKit hash does not match: ' + file);
+    }
+}
+mkdirSync('_site', { recursive: true });
+const publishFiles = ['index.html', 'src', 'manifest.webmanifest', 'sw.js', 'pwa'];
+for (const file of publishFiles) cpSync(file, '_site/' + file, { recursive: true });
+writeFileSync('_site/.nojekyll', '');
+writeFileSync(
+    '_site/bloom-game.json',
+    JSON.stringify({ ...manifest, nightly: 'nightly-' + stamp + '-' + sha.slice(0, 12) }, null, 2) +
+        '\n',
+);
+writeFileSync(
+    '_site/build.json',
+    JSON.stringify(
+        { commit: sha, version: VERSION, gamekit: GAMEKIT_VERSION, gamekitDist: lock.distCommit },
+        null,
+        2,
+    ) + '\n',
+);
+
+if (manifest.stable) {
+    const { version, sha: stableSha } = manifest.stable;
+    if (!/^\d+\.\d+\.\d+$/.test(version) || !/^[a-f0-9]{40}$/.test(stableSha)) {
+        throw new Error('Malformed Stable pin');
+    }
+    const tag = 'refs/tags/v' + version;
+    const tagged = execFileSync('git', ['rev-parse', tag + '^{commit}'], {
+        encoding: 'utf8',
+    }).trim();
+    if (tagged !== stableSha) throw Error('Stable tag and pinned source disagree');
+
+    const directory = '_site/stable/' + version;
+    mkdirSync(directory, { recursive: true });
+    const files = execFileSync('git', ['ls-tree', '--name-only', tagged, '--', ...publishFiles], {
+        encoding: 'utf8',
+    })
+        .trim()
+        .split('\n');
+    const archive = execFileSync('git', ['archive', '--format=tar', tagged, ...files], {
+        maxBuffer: 8 * 1024 * 1024,
+    });
+    execFileSync('tar', ['-xf', '-', '-C', directory], { input: archive });
+    writeFileSync(directory + '/build.json', JSON.stringify({ version, commit: tagged }) + '\n');
+}

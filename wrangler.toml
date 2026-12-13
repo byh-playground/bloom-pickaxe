@@ -1,0 +1,16 @@
+name = "bloom-pickaxe"
+main = "server/cloudflare/worker.js"
+workers_dev = true
+compatibility_date = "2026-12-10"
+
+[vars]
+PICKAXE_ENABLED = "1"
+PICKAXE_CHANNELS = "4"
+
+[[durable_objects.bindings]]
+name = "PICKAXE_ROOM"
+class_name = "PickaxeRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PickaxeRoom"]
