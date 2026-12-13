@@ -62,3 +62,38 @@ test('롤백: 해시는 확정 틱 기준으로만 보고된다', () => {
     assert.equal(a.desyncs.length + b.desyncs.length, 0);
     assert.equal(a.session.checkpoint().snapshot, b.session.checkpoint().snapshot);
 });
+
+test('롤백: 성장한 월드 그래프 추정 합산이 링 예산 안에 든다', async () => {
+    const { estimateMineGraphBytes } = await import('../src/online/replica.js');
+    const { MINE_NETWORK_SETTINGS } = await import('../src/online/network-settings.js');
+    // Checkpoint-cap scale: ~380 explored chunks, 24 players, rocks at
+    // the fresh-world ratio (~6.75 per chunk). The SDK ring holds
+    // windowTicks + 1 graphs; their estimate sum must fit the budget or
+    // a mature channel would fail on history-capacity.
+    const grown = {
+        encoded: {
+            fields: {
+                chunks: { entries: new Array(380) },
+                participants: { entries: new Array(24) },
+                state: { fields: { rocks: { items: new Array(2565) } } },
+            },
+        },
+    };
+    const ringEntries = MINE_NETWORK_SETTINGS.rollback.windowTicks + 1;
+    assert.ok(
+        estimateMineGraphBytes(grown) * ringEntries <=
+            MINE_NETWORK_SETTINGS.rollback.maxHistoryBytes,
+    );
+    // Fresh-world scale estimates in low MiB, not token bytes.
+    const fresh = {
+        encoded: {
+            fields: {
+                chunks: { entries: new Array(40) },
+                participants: { entries: new Array(2) },
+                state: { fields: { rocks: { items: new Array(270) } } },
+            },
+        },
+    };
+    const freshEstimate = estimateMineGraphBytes(fresh);
+    assert.ok(freshEstimate > 256 * 1024 && freshEstimate < 1024 * 1024);
+});
