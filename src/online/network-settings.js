@@ -60,10 +60,15 @@ export const MINE_MAX_BUFFERED_BYTES = MINE_SNAPSHOT_BYTES * 2;
 // fresh world) against soulmori's packed codec, so priming 9 ticks inside
 // the frame budget could never catch the seal in real time; 5/4 keeps
 // the same next-frame input latency with half the prime work.
-// maxHistoryBytes bounds the rollback snapshot ring;
-// the mine adapter stores encoded state graphs in its own ring and hands
-// the replica small tokens, so this budget is about token bytes, while the
-// graphs themselves are bounded by the window size.
+// maxHistoryBytes bounds the SDK-owned graph snapshot ring against the
+// adapter's estimateGraphBytes estimates (see replica.js for the
+// calibration). 64 MiB is GameKit's validation ceiling and an
+// accounting bound, not an allocation: at the 4 MiB checkpoint cap
+// (~380 explored chunks, 24 players) one graph estimates ~4.5 MiB and
+// the 13-entry ring ~59 MiB, so a grown world keeps predicting instead
+// of failing on history-capacity. The real memory bound remains the
+// window size; partial snapshots are the follow-up if ring memory
+// itself becomes the problem.
 export const MINE_NETWORK_SETTINGS = Object.freeze({
     protocol: MINE_PROTOCOL,
     tickRate: MINE_TICK_RATE,
@@ -75,7 +80,7 @@ export const MINE_NETWORK_SETTINGS = Object.freeze({
         windowTicks: 12,
         reservationLeadTicks: 4,
         primeHeadroomTicks: 5,
-        maxHistoryBytes: 8 * 1024 * 1024,
+        maxHistoryBytes: 64 * 1024 * 1024,
     }),
     inputLimits: Object.freeze({
         inputDelayTicks: 0,
