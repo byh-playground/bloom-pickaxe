@@ -201,6 +201,9 @@ export class PickaxeRoom extends adapter.Room {
             }
             channelSocket = upstream;
             clearTimeout(timer);
+            // Workers default binary frames to Blob; the relay speaks
+            // ArrayBuffer (same fix soulmori applies on its sockets).
+            upstream.binaryType = 'arraybuffer';
             upstream.accept();
             upstream.addEventListener('message', (frame) => {
                 try {
@@ -261,6 +264,7 @@ export class PickaxeRoom extends adapter.Room {
         if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket')
             return new Response('WebSocket required', { status: 426 });
         const [client, server] = Object.values(new WebSocketPair());
+        server.binaryType = 'arraybuffer';
         server.accept();
         const ticket = request.headers.get('x-pickaxe-ticket');
         if (ticket) {
