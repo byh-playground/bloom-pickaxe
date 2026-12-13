@@ -890,6 +890,33 @@ const guardianPalette = stonePalette('#766867', {
     light: '#ffe698',
     dark: '#935441',
 });
+// 대광맥 팔레트: 일반 광물의 stonePalette 구조(cap/lit/mid/shade/deep/line +
+// vein/veinLight)를 그대로 따르되, 보스만 연보라 몸 + 금 광맥 + 보라 왕관
+// 결정 + 하늘색 코어로 구분한다.
+const bossPalette = {
+    cap: '#e4daf5',
+    lit: '#d9cff0',
+    mid: '#b9aad9',
+    shade: '#9787be',
+    deep: mix('#9787be', '#5e547a', 0.45),
+    line: '#5e547a',
+    cut: mix('#9787be', '#5e547a', 0.3),
+    cutDeep: mix('#9787be', '#463d63', 0.55),
+    grain: '#fff0a8',
+    vein: '#e8b84b',
+    veinLight: '#fff0a8',
+    veinDark: '#a87c2a',
+    crystal: '#b57bff',
+    crystalLit: '#e5ceff',
+    core: '#5ce1e6',
+    coreLit: '#d4fcff',
+};
+const bossCrystalPalette = {
+    ...bossPalette,
+    vein: bossPalette.crystal,
+    veinLight: bossPalette.crystalLit,
+    veinDark: '#7a4fb5',
+};
 function seeded(seed) {
     let s = seed >>> 0 || 1;
     return () => {
@@ -2540,757 +2567,585 @@ export function createMineView(canvas, touchControls) {
         if (nearby && state.level < color.tier)
             label(ctx, pickaxes[color.tier].name + ' 필요', badge.x, badge.y + 17, 11, '#ffedbd');
     }
-    function drawOreTitan(point, ore, time, recoil, exposed, blink, coreHp) {
-        const plates = ore.bossPlates;
-        const attacking = ore.stage === 'charge';
-        const warm = ore.stage === 'warn';
-        const core = exposed ? '#bcffec' : plates < 2 ? '#ffad78' : '#f0c487';
-        const border = '#292631';
-        const s = ore.r / 78;
-        const beat = time < (ore.hitstopUntil ?? 0) ? (ore.hitstopAt ?? time) : time;
-        const stride = attacking ? beat / 74 : beat / 210;
+    // 중앙 보스 '대광맥': 괴물형 타이탄을 버리고 일반 광물과 같은 코드 드로잉
+    // (boulder 팔각 돔 + 캡 그라데이션 + 면 지터 + 지층선)으로 그린다.
+    // 상태 매핑: 방어판>0 & 닫힘=armored(졸린 눈), 약점 노출 창 또는 방어판
+    // 0장=exposed(방어판이 양옆으로 열리고 코어 맥동), 마지막 방어판/코어
+    // 1타 또는 피격 직후=cracked(뱅글 눈+균열+깨진 결정), 처치 연출=defeated.
+    const bossOpenMemory = new WeakMap();
+    function bossOpenAmount(ore, target, time) {
+        // 렌더 전용 부드러운 개폐. 온라인 스냅샷 스텁은 매 프레임 새 객체라
+        // 첫 관측값은 목표값으로 초기화해 닫힌 채 번쩍이지 않게 한다.
+        let memory = bossOpenMemory.get(ore);
+        if (!memory || time < memory.at) {
+            memory = { open: target, at: time };
+            bossOpenMemory.set(ore, memory);
+            return target;
+        }
+        const dt = Math.min(100, time - memory.at);
+        memory.at = time;
+        const step = dt / 180;
+        memory.open += Math.max(-step, Math.min(step, target - memory.open));
+        return memory.open;
+    }
+    function drawBossDome(point, body, view) {
+        const { time, face, open, plates, cracked, defeated } = view;
+        const R = body.r;
+        const u = R / 78;
+        const pal = bossPalette;
+        const still = reducedMotion.matches;
+        const breathe = still ? 0 : Math.sin(time / 430);
+        const charging = view.charging && !still;
+        const bob = charging ? Math.abs(Math.sin(time / 95)) * 3.2 : breathe * 1.1;
+        const tremble = cracked && !still ? Math.sin(time / 28) * 0.8 : 0;
+        const warmShake = view.warm && !still ? Math.sin(time / 24) * 0.7 : 0;
+        const shift = {
+            x: (view.recoil?.x ?? 0) + tremble + warmShake,
+            y: (view.recoil?.y ?? 0) - bob,
+        };
+        const tiltAngle =
+            view.chargeDir && (view.warm || view.charging)
+                ? screenDirection(view.chargeDir).x * (view.charging ? 0.045 : 0.02)
+                : 0;
         ctx.save();
-        ctx.translate(point.x + recoil.x, point.y + recoil.y);
-        ctx.scale(s, s);
-        ellipse(ctx, 0, 7, 97, 26, '#26243b71');
-        if (blink) ctx.filter = hitstopBlinkFilter;
-        const angular = (pairs, fill, stroke = border) =>
-            polygon(
-                ctx,
-                pairs.map(([x, y]) => ({ x, y })),
-                fill,
-                stroke,
-            );
-        if (attacking && ore.chargeDir && !reducedMotion.matches) {
-            const forward = screenDirection(ore.chargeDir);
-            const width = plates ? 24 : 35;
-            for (let i = 1; i <= 3; i++) {
-                const back = i * (plates ? 25 : 42);
-                const x = -forward.x * back;
-                const y = -forward.y * back - (plates ? 28 : 66);
-                ctx.globalAlpha = (4 - i) * 0.14;
-                ctx.lineWidth = 4;
-                ellipse(
-                    ctx,
-                    x,
-                    y,
-                    width + i * 5,
-                    width * 0.55,
-                    null,
-                    plates ? '#ffbb80' : '#a7fff0',
-                );
-            }
-            ctx.globalAlpha = 1;
-        }
-        // Ground presence: scorched ring, glowing cracks and drifting motes
-        // so the titan reads as the arena centrepiece, not a big rock.
-        const pulse = reducedMotion.matches ? 0.6 : 0.5 + 0.5 * Math.sin(beat / 360);
-        ellipse(ctx, 0, 9, 100, 27, '#241d3866');
-        ellipse(ctx, 0, 8, 84, 22, '#3a2c5540');
-        ctx.lineWidth = 3;
-        ellipse(ctx, 0, 8, 94, 25, null, exposed ? '#7ef0d0aa' : '#a684d866');
-        ctx.lineWidth = 2;
-        ctx.setLineDash([10, 14]);
-        ctx.lineDashOffset = reducedMotion.matches ? 0 : -beat / 60;
-        ellipse(ctx, 0, 8, 106, 29, null, warm ? '#ff9a7acc' : '#c9a6ff55');
-        ctx.setLineDash([]);
-        for (let i = 0; i < 7; i++) {
-            const a = (i / 7) * TAU + 0.4;
-            const inner = { x: Math.cos(a) * 58, y: 8 + Math.sin(a) * 16 };
-            const mid = {
-                x: Math.cos(a + 0.16) * 82,
-                y: 8 + Math.sin(a + 0.16) * 23,
+        ctx.translate(point.x, point.y);
+        ctx.rotate(tiltAngle);
+        ctx.scale(1 + breathe * 0.006, 1 - breathe * 0.008 + (charging ? 0.012 : 0));
+        ctx.translate(-point.x, -point.y);
+        // 팔각 돔: 고정 지터 반지름, 캡 스케일 0.44, 돔 높이 R*0.33.
+        const jitter = [1, 0.95, 1.02, 0.97, 1, 0.94, 1.01, 0.96];
+        const local = jitter.map((edge, i) => {
+            const angle = Math.PI / 8 + (i * Math.PI) / 4;
+            return { x: Math.cos(angle) * R * edge, y: Math.sin(angle) * R * edge };
+        });
+        const speckRng = seeded(0xb055);
+        const specks = Array.from({ length: 42 }, () => {
+            const angle = speckRng() * TAU;
+            const dist = Math.sqrt(speckRng()) * R * 0.88;
+            return {
+                x: Math.cos(angle) * dist,
+                y: Math.sin(angle) * dist,
+                r: (1 + speckRng() * 1.7) * u,
+                dark: speckRng() < 0.55,
             };
-            const outer = { x: Math.cos(a - 0.08) * 96, y: 8 + Math.sin(a - 0.08) * 26 };
-            ctx.globalAlpha = 0.35 + pulse * 0.4;
-            line(ctx, [inner, mid, outer], exposed ? '#8ff5d8' : '#c39aff', 2.4);
-            ctx.globalAlpha = 1;
-        }
-        if (!reducedMotion.matches)
-            for (let i = 0; i < 9; i++) {
-                const a = i * 2.4 + beat / 1400;
-                const rise = ((beat / 14 + i * 37) % 90) - 10;
-                ctx.globalAlpha = 0.25 + 0.5 * Math.abs(Math.sin(beat / 300 + i));
-                ellipse(
-                    ctx,
-                    Math.cos(a) * (74 + (i % 3) * 16),
-                    -rise,
-                    2.2,
-                    2.2,
-                    exposed ? '#b8ffe9' : '#e3c8ff',
-                );
-            }
-        ctx.globalAlpha = 1;
-        const grad = (y0, y1, stops) => {
-            const g = ctx.createLinearGradient(0, y0, 0, y1);
-            for (const [at, c] of stops) g.addColorStop(at, c);
-            return g;
-        };
-        const glow = (x, y, r, c, alpha) => {
-            const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-            g.addColorStop(0, c);
-            g.addColorStop(1, c + '00');
+        });
+        const veins = [
+            [
+                [-24, 26],
+                [-42, 34],
+                [-58, 28],
+                [-68, 36],
+            ],
+            [
+                [26, 30],
+                [44, 36],
+                [60, 30],
+            ],
+            [
+                [-34, -34],
+                [-52, -28],
+                [-64, -36],
+            ],
+            [
+                [36, -36],
+                [54, -30],
+                [66, -38],
+            ],
+        ].map((path) => path.map(([x, y]) => ({ x: x * u, y: y * u })));
+        boulder({
+            points: local.map((p) => ({ x: body.x + p.x, y: body.y + p.y })),
+            heightPoints: local,
+            baseZ: 0,
+            rimZ: FACE_Z * u,
+            H: R * 0.33,
+            k: rockCapScale,
+            palette: pal,
+            outline: 2.8 * u + 0.6,
+            blink: view.blink,
+            recoil: shift,
+            flash: view.flash ?? 0,
+            details: ({ P, zAt }) => {
+                for (const speck of specks) {
+                    const w = { x: body.x + speck.x, y: body.y + speck.y };
+                    const q = P(w, zAt(w));
+                    ellipse(
+                        ctx,
+                        q.x,
+                        q.y,
+                        speck.r,
+                        speck.r * 0.7,
+                        speck.dark ? pal.deep + '66' : pal.lit + '99',
+                    );
+                }
+                // 앞면 지층선: 큰 돔 앞면이 평평한 벽으로 보이지 않게 층을 긋는다.
+                for (const strata of [
+                    [
+                        [-62, 22],
+                        [-34, 36],
+                        [0, 42],
+                        [34, 36],
+                        [62, 22],
+                    ],
+                    [
+                        [-52, 42],
+                        [-26, 52],
+                        [0, 56],
+                        [26, 52],
+                        [52, 42],
+                    ],
+                ]) {
+                    const pts = strata.map(([lx, ly]) => {
+                        const w = { x: body.x + lx * u, y: body.y + ly * u };
+                        return P(w, zAt(w));
+                    });
+                    ctx.globalAlpha = 0.22;
+                    line(ctx, pts, pal.deep, 2.2 * u + 0.6);
+                    ctx.globalAlpha = 0.16;
+                    line(
+                        ctx,
+                        pts.map((p) => ({ x: p.x, y: p.y - 2.4 })),
+                        pal.lit,
+                        1.6 * u + 0.4,
+                    );
+                    ctx.globalAlpha = 1;
+                }
+                // 금빛 광맥 줄기: 일반 광물의 streak와 같은 3겹 알파.
+                for (const vein of veins) {
+                    const pts = vein.map((p) => {
+                        const w = { x: body.x + p.x, y: body.y + p.y };
+                        return P(w, zAt(w));
+                    });
+                    ctx.globalAlpha = 0.32;
+                    line(ctx, pts, pal.vein, 4.4 * u + 0.8);
+                    ctx.globalAlpha = 0.8;
+                    line(ctx, pts, pal.vein, 2.5 * u + 0.5);
+                    ctx.globalAlpha = 0.85;
+                    line(ctx, pts, pal.veinLight, 1.2 * u + 0.3);
+                    ctx.globalAlpha = 1;
+                }
+                // 돔 옆면의 작은 보라 결정 싹: 왕관과 같은 재질로 잇는다.
+                for (const [lx, ly, size, tilt] of [
+                    [-46, -6, 1.25, -0.3],
+                    [48, 2, 1.1, 0.3],
+                ]) {
+                    const w = { x: body.x + lx * u, y: body.y + ly * u };
+                    const q = P(w, zAt(w));
+                    ellipse(ctx, q.x, q.y + 0.5, 5 * size * u, 2.2 * size * u, pal.deep + '88');
+                    crystalTuft(q.x, q.y, size * u, tilt, 2, bossCrystalPalette);
+                }
+            },
+        });
+        // ── 오버레이(왕관·균열·코어·방어판·얼굴): R=78 기준 로컬 좌표 ──
+        ctx.translate(point.x + shift.x, point.y + shift.y);
+        ctx.scale(u, u);
+        if (view.blink) ctx.filter = hitstopBlinkFilter;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        const pulse = still ? 0.6 : 0.5 + 0.5 * Math.sin(time / 360);
+        const sparkle = (x, y, r, alpha) => {
             ctx.globalAlpha = alpha;
-            ellipse(ctx, x, y, r, r, g);
-            ctx.globalAlpha = 1;
-        };
-        const sparkle = (x, y, r, c) => {
-            ctx.globalAlpha = 0.55 + pulse * 0.45;
-            line(
-                ctx,
-                [
-                    { x: x - r, y },
-                    { x: x + r, y },
-                ],
-                c,
-                2,
-            );
-            line(
+            polygon(
                 ctx,
                 [
                     { x, y: y - r },
+                    { x: x + r * 0.34, y },
                     { x, y: y + r },
+                    { x: x - r * 0.34, y },
                 ],
-                c,
-                2,
+                '#ffffff',
             );
             ctx.globalAlpha = 1;
         };
-        if (plates === 0) {
-            const lift = -73 + Math.sin(stride) * 5;
-            const unstable = coreHp === 1;
-            const color = exposed ? '#aaffed' : warm ? '#ffc279' : unstable ? '#f78cbd' : '#73e0fa';
-            ctx.translate(0, lift);
-            glow(0, -6, 105, color, 0.4);
-            ctx.lineWidth = 4;
-            ellipse(ctx, 0, 20, 118, 34, '#91dbe136', color);
-            for (const side of [-1, 1]) {
-                ctx.save();
-                ctx.scale(side, 1);
-                const wingbeat = Math.sin(stride * 0.8 + side) * (attacking ? 8 : 4);
-                angular(
-                    [
-                        [35, -11],
-                        [77, -27],
-                        [138, -74 + wingbeat],
-                        [125, 1],
-                        [83, 55],
-                        [46, 44],
-                    ],
-                    '#334969',
-                );
-                angular(
-                    [
-                        [54, -10],
-                        [91, -24],
-                        [131, -63 + wingbeat],
-                        [106, 0],
-                        [80, 32],
-                    ],
-                    color,
-                );
-                angular(
-                    [
-                        [82, 38],
-                        [116, 10],
-                        [103, 38],
-                        [72, 63],
-                        [54, 55],
-                    ],
-                    unstable ? '#ffc38a' : '#a9edd9',
-                );
-                if (unstable) {
-                    const tip = { x: 115, y: -45 + wingbeat };
-                    line(
-                        ctx,
-                        [tip, { x: 88, y: -38 }, { x: 94, y: -18 }, { x: 62, y: -6 }],
-                        '#fff3c6',
-                        3.3,
-                    );
-                    if (!reducedMotion.matches) {
-                        const rise = (time / 26) % 30;
-                        ellipse(ctx, tip.x + 5, tip.y - 7 - rise, 3, 4, '#ffd28f');
-                        ellipse(ctx, tip.x - 7, tip.y - 15 - rise * 0.7, 2, 3, '#fff1c2');
-                    }
-                }
-                ctx.restore();
-            }
-            const shards = ringPoints(1, 6, stride * 0.38);
-            for (const { x, y } of shards) {
-                ctx.save();
-                ctx.translate(x * 110, y * 28 + 15);
-                ctx.rotate(x * 0.44);
-                angular(
-                    [
-                        [-12, 6],
-                        [-2, -13],
-                        [13, -2],
-                        [5, 13],
-                    ],
-                    '#526799',
-                );
-                ctx.restore();
-            }
-            ctx.scale(1.25, 1.25);
-            angular(
+        const crownCrystal = (x, baseY, w, h, lean, broken) => {
+            ctx.lineWidth = 2;
+            ellipse(ctx, x, baseY + 4, w + 4.5, 5.2, mix(pal.mid, pal.shade, 0.45), pal.line);
+            const tip = { x: x + lean, y: baseY - h };
+            const bodyPts = broken
+                ? [
+                      { x: x - w, y: baseY },
+                      { x: x - w * 0.8, y: baseY - h * 0.5 },
+                      { x: x - w * 0.42, y: baseY - h * 0.66 },
+                      { x: x - w * 0.05, y: baseY - h * 0.52 },
+                      { x: x + w * 0.38, y: baseY - h * 0.7 },
+                      { x: x + w * 0.82, y: baseY - h * 0.48 },
+                      { x: x + w, y: baseY },
+                      { x, y: baseY + 6 },
+                  ]
+                : [
+                      { x: x - w, y: baseY },
+                      { x: x - w * 0.78, y: baseY - h * 0.58 },
+                      tip,
+                      { x: x + w * 0.82, y: baseY - h * 0.55 },
+                      { x: x + w, y: baseY },
+                      { x, y: baseY + 6 },
+                  ];
+            ctx.lineWidth = 2.4;
+            polygon(ctx, bodyPts, pal.crystal, pal.line);
+            // 좌측 밝은 면(광물 결정과 같은 방식)
+            polygon(
+                ctx,
                 [
-                    [-44, -18],
-                    [-3, -66],
-                    [39, -29],
-                    [49, 15],
-                    [8, 63],
-                    [-41, 36],
+                    bodyPts[0],
+                    bodyPts[1],
+                    broken ? bodyPts[2] : tip,
+                    { x: x - lean * 0.15, y: baseY - h * 0.42 },
+                    { x, y: baseY + 6 },
                 ],
-                '#37517d',
+                pal.crystalLit,
             );
-            angular(
+            polygon(
+                ctx,
                 [
-                    [-44, -18],
-                    [-3, -66],
-                    [5, 8],
-                    [-41, 36],
+                    broken ? bodyPts[4] : tip,
+                    bodyPts[broken ? 5 : 3],
+                    bodyPts[broken ? 6 : 4],
+                    { x, y: baseY + 6 },
+                    { x: x + lean * 0.2, y: baseY - h * 0.4 },
                 ],
-                color,
+                mix(pal.crystal, pal.line, 0.32),
             );
-            angular(
-                [
-                    [-3, -66],
-                    [39, -29],
-                    [49, 15],
-                    [5, 8],
-                ],
-                unstable ? '#ffcddf' : '#d9ffef',
-            );
-            angular(
-                [
-                    [5, 8],
-                    [49, 15],
-                    [8, 63],
-                ],
-                unstable ? '#ad5a9c' : '#55a8d3',
-            );
-            angular(
-                [
-                    [-23, -3],
-                    [-4, -29],
-                    [21, -18],
-                    [21, 11],
-                    [3, 28],
-                ],
-                '#effff0',
-            );
-            for (const side of [-1, 1]) {
-                ellipse(ctx, side * 11, -14, 4.4, 6, '#22384a');
-                ellipse(ctx, side * 11 - 1.4, -17, 1.7, 1.7, '#ffffff');
-            }
-            sparkle(24, -34, 8, '#ffffff');
-            ctx.restore();
-            label(ctx, '대광맥 코어', point.x, point.y - 171, 23, color);
-            return;
-        }
-        const low = plates < 2;
-        const crystal = low ? '#c96a86' : '#9a74c9';
-        const crystalLit = low ? '#f2b3c4' : '#d9b8ff';
-        const crystalPale = low ? '#ffe3ea' : '#f3e6ff';
-        const crystalDeep = low ? '#7e3c55' : '#5f478a';
-        // Armoured legs: thick segmented limbs, crystal knees, clawed feet.
-        for (const rear of [true, false])
-            for (const side of [-1, 1]) {
-                const joint = Math.sin(stride * (side === -1 ? 1 : -1)) * (attacking ? 10 : 3);
-                const knee = side * (rear ? 72 : 88);
-                const end = knee + side * (rear ? 14 : 24);
-                const lift = rear ? joint : -joint;
-                const height = rear ? -2 : 18;
-                const hip = { x: side * 42, y: rear ? -34 : -20 };
-                const kneeP = { x: knee, y: height - 30 };
-                const footP = { x: end, y: height + lift };
-                line(ctx, [hip, kneeP, footP], border, rear ? 25 : 30);
-                line(ctx, [hip, kneeP, footP], rear ? '#4c3d63' : '#66517f', rear ? 16 : 20);
+            if (broken) {
+                ctx.globalAlpha = 0.55;
                 line(
                     ctx,
                     [
-                        { x: hip.x, y: hip.y - 5 },
-                        { x: kneeP.x, y: kneeP.y - 5 },
-                        { x: footP.x, y: footP.y - 5 },
+                        { x: x - w * 0.1, y: baseY - h * 0.52 },
+                        { x: x + w * 0.18, y: baseY - h * 0.3 },
+                        { x: x - w * 0.12, y: baseY - h * 0.12 },
                     ],
-                    rear ? '#6a5688' : '#8d74ad',
-                    5,
+                    pal.line,
+                    1.6,
                 );
-                // Segment bands across the shin.
-                for (const t of [0.35, 0.62]) {
-                    const bx = kneeP.x + (footP.x - kneeP.x) * t;
-                    const by = kneeP.y + (footP.y - kneeP.y) * t;
+                ctx.globalAlpha = 1;
+            } else {
+                sparkle(tip.x, tip.y + 3, 4.6, 0.45 + pulse * 0.5);
+            }
+        };
+        const crown = [
+            { x: -52, y: -38, w: 10, h: 34, lean: -6 },
+            { x: -31, y: -52, w: 12, h: 45, lean: -4 },
+            { x: 0, y: -60, w: 15, h: 55, lean: 2 },
+            { x: 31, y: -52, w: 12, h: 47, lean: 5 },
+            { x: 52, y: -38, w: 10, h: 36, lean: 7 },
+        ];
+        crown.forEach((piece, i) => {
+            const broken = cracked && (i === 1 || i === 4);
+            crownCrystal(piece.x, piece.y, piece.w, piece.h, piece.lean, broken);
+        });
+        if (defeated) {
+            // 꽃 핀 크리스털: 가운데 결정 옆에 작은 꽃 한 송이.
+            const fx = 17;
+            const fy = -94;
+            line(
+                ctx,
+                [
+                    { x: fx - 4, y: fy + 16 },
+                    { x: fx - 1, y: fy + 7 },
+                    { x: fx, y: fy + 2 },
+                ],
+                '#6f9c5a',
+                2.4,
+            );
+            for (let i = 0; i < 5; i++) {
+                const angle = (i * TAU) / 5 - Math.PI / 2;
+                ellipse(
+                    ctx,
+                    fx + Math.cos(angle) * 6.4,
+                    fy + Math.sin(angle) * 6.4,
+                    5,
+                    4.2,
+                    '#f6c6d8',
+                    '#c98aa4',
+                );
+            }
+            ellipse(ctx, fx, fy, 3.6, 3.6, '#e8b84b', '#b98a2e');
+        }
+        if (cracked) {
+            // 3겹 균열선: 어두운 선 + 밝은 어긋난 선으로 새긴 느낌만 낸다.
+            const cracks = [
+                [
+                    [-38, -52],
+                    [-48, -38],
+                    [-44, -23],
+                    [-57, -10],
+                ],
+                [
+                    [40, -54],
+                    [50, -40],
+                    [46, -25],
+                    [59, -12],
+                ],
+                [
+                    [-63, -6],
+                    [-53, 5],
+                    [-59, 18],
+                ],
+            ];
+            for (const crack of cracks) {
+                const pts = crack.map(([x, y]) => ({ x, y }));
+                ctx.globalAlpha = 0.4;
+                line(
+                    ctx,
+                    pts.map((p) => ({ x: p.x + 1.4, y: p.y + 1.2 })),
+                    '#ffffff',
+                    1.5,
+                );
+                ctx.globalAlpha = 0.78;
+                line(ctx, pts, pal.line, 2.4);
+                ctx.globalAlpha = 1;
+            }
+        }
+        // ── 배부 코어 + 방어판 2장 ──
+        const coreY = 15;
+        if (open > 0.02) {
+            const glow = ctx.createRadialGradient(0, coreY, 0, 0, coreY, 40);
+            glow.addColorStop(0, pal.coreLit);
+            glow.addColorStop(1, pal.coreLit + '00');
+            ctx.globalAlpha = 0.34 * open * (0.75 + pulse * 0.25);
+            ellipse(ctx, 0, coreY, 40, 40, glow);
+            ctx.globalAlpha = 1;
+            const beatScale = (0.82 + 0.18 * open) * (still ? 1 : 1 + Math.sin(time / 240) * 0.055);
+            ctx.save();
+            ctx.translate(0, coreY);
+            ctx.scale(beatScale, beatScale);
+            ctx.lineWidth = 2.6;
+            polygon(
+                ctx,
+                [
+                    { x: 0, y: -23 },
+                    { x: 16, y: -2 },
+                    { x: 0, y: 24 },
+                    { x: -16, y: -2 },
+                ],
+                pal.core,
+                pal.line,
+            );
+            polygon(
+                ctx,
+                [
+                    { x: 0, y: -23 },
+                    { x: -16, y: -2 },
+                    { x: 0, y: 5 },
+                ],
+                pal.coreLit,
+            );
+            polygon(
+                ctx,
+                [
+                    { x: 0, y: -12 },
+                    { x: 7, y: -1 },
+                    { x: 0, y: 13 },
+                    { x: -7, y: -1 },
+                ],
+                '#ffffff',
+            );
+            ctx.restore();
+            sparkle(13, coreY - 17, 5, (0.4 + pulse * 0.55) * open);
+        }
+        const platePoints = (side) =>
+            [
+                [1, -10],
+                [17, -7],
+                [26, 5],
+                [24, 25],
+                [13, 38],
+                [1, 40],
+            ].map(([x, y]) => ({ x: side * x, y }));
+        if (plates > 0) {
+            const damage = Math.max(0, 5 - plates);
+            for (const side of [-1, 1]) {
+                ctx.save();
+                ctx.translate(side * (14 + 31 * open), coreY);
+                ctx.rotate(side * 0.17 * open);
+                ctx.translate(-side * 14, -coreY);
+                const pts = platePoints(side);
+                ctx.lineWidth = 3;
+                polygon(ctx, pts, mix(pal.shade, pal.line, 0.38), pal.line);
+                polygon(
+                    ctx,
+                    [pts[0], pts[1], { x: side * 20, y: 3 }, { x: side * 1, y: 1 }],
+                    mix(pal.mid, pal.lit, 0.35),
+                );
+                polygon(
+                    ctx,
+                    [pts[3], pts[4], pts[5], { x: side * 1, y: 27 }],
+                    mix(pal.shade, pal.line, 0.62),
+                );
+                // 판 위 금빛 광맥 한 줄기 + 보라 결정 스터드
+                const veinPts = [
+                    { x: side * 20, y: 27 },
+                    { x: side * 13, y: 17 },
+                    { x: side * 16, y: 7 },
+                ];
+                ctx.globalAlpha = 0.85;
+                line(ctx, veinPts, pal.vein, 3);
+                line(ctx, veinPts, pal.veinLight, 1.3);
+                ctx.globalAlpha = 1;
+                ctx.lineWidth = 1.8;
+                polygon(
+                    ctx,
+                    [
+                        { x: side * 13, y: 24 },
+                        { x: side * 17.5, y: 29 },
+                        { x: side * 13, y: 34 },
+                        { x: side * 8.5, y: 29 },
+                    ],
+                    pal.crystal,
+                    pal.line,
+                );
+                // 방어판이 줄수록 판에 금이 간다.
+                ctx.globalAlpha = 0.55;
+                for (let i = 0; i < Math.min(3, damage); i++) {
+                    const cx = side * (7 + i * 6);
                     line(
                         ctx,
                         [
-                            { x: bx - 7, y: by - 3 },
-                            { x: bx + 7, y: by + 3 },
+                            { x: cx, y: -4 + i * 3 },
+                            { x: cx + side * 3, y: 6 + i * 4 },
+                            { x: cx - side * 1, y: 15 + i * 4 },
                         ],
-                        '#372b4d',
-                        4,
+                        pal.line,
+                        1.7,
                     );
                 }
-                glow(kneeP.x, kneeP.y, 17, crystalLit, 0.5);
-                ctx.lineWidth = 3;
-                angular(
-                    [
-                        [kneeP.x, kneeP.y - 10],
-                        [kneeP.x + 8, kneeP.y],
-                        [kneeP.x, kneeP.y + 10],
-                        [kneeP.x - 8, kneeP.y],
-                    ],
-                    crystal,
-                );
-                angular(
-                    [
-                        [kneeP.x, kneeP.y - 10],
-                        [kneeP.x + 8, kneeP.y],
-                        [kneeP.x, kneeP.y + 2],
-                    ],
-                    crystalLit,
-                    null,
-                );
-                // Three claw toes gripping the ground.
-                ctx.lineWidth = 3.5;
-                for (const toe of [-1, 0, 1])
-                    angular(
-                        [
-                            [footP.x + toe * 11 - 6, footP.y + 2],
-                            [footP.x + toe * 13, footP.y - 7],
-                            [footP.x + toe * 13 + side * 7, footP.y + 6],
-                            [footP.x + toe * 11 + 5, footP.y + 10],
-                        ],
-                        toe === 0 ? '#6a5688' : '#57456e',
-                    );
+                ctx.globalAlpha = 1;
+                ctx.restore();
             }
-        // Breathing shell group: crown, body, face and core move together.
-        ctx.save();
-        const breathe = reducedMotion.matches ? 0 : Math.sin(beat / 430);
-        ctx.translate(
-            warm && !reducedMotion.matches ? Math.sin(beat / 26) * 1.3 : 0,
-            breathe * 1.7,
-        );
-        ctx.scale(1 + breathe * 0.008, 1 - breathe * 0.006);
-        // Crown: one grand faceted spire per remaining plate.
-        const crown = [
-            { x: 0, y: -78, top: -152, dx: 7, w: 19 },
-            { x: -46, y: -70, top: -122, dx: -14, w: 16 },
-            { x: 44, y: -71, top: -126, dx: 15, w: 16 },
-            { x: -74, y: -52, top: -94, dx: -16, w: 14 },
-            { x: 72, y: -52, top: -97, dx: 17, w: 14 },
-        ];
-        for (const { x, y, top, dx, w } of crown.slice(0, plates)) {
-            glow(x + dx, top + 26, 34, crystalLit, 0.35 + pulse * 0.2);
-            ctx.lineWidth = 4;
-            angular(
-                [
-                    [x - w, y + 6],
-                    [x - w * 0.82, top + 24],
-                    [x + dx, top],
-                    [x + w * 0.9, top + 22],
-                    [x + w, y + 8],
-                    [x, y + 15],
-                ],
-                grad(top, y + 12, [
-                    [0, crystalLit],
-                    [0.55, crystal],
-                    [1, crystalDeep],
-                ]),
-            );
-            angular(
-                [
-                    [x - w * 0.82, top + 24],
-                    [x + dx, top],
-                    [x + dx * 0.25, y + 10],
-                    [x - w * 0.55, y + 4],
-                ],
-                low ? '#e8a7ba' : '#c9a6ec',
-                null,
-            );
-            angular(
-                [
-                    [x + dx, top],
-                    [x + w * 0.9, top + 22],
-                    [x + w, y + 8],
-                    [x + dx * 0.25, y + 10],
-                ],
-                crystalDeep,
-                null,
-            );
-            ctx.globalAlpha = 0.75;
-            line(
-                ctx,
-                [
-                    { x: x + dx, y: top + 8 },
-                    { x: x + dx * 0.4, y: (top + y) / 2 },
-                    { x, y: y + 6 },
-                ],
-                '#ffffff',
-                2.4,
-            );
-            ctx.globalAlpha = 1;
-            sparkle(x + dx, top + 4, 5, crystalPale);
-            // Rocky collar where the spire erupts from the shell.
-            ctx.lineWidth = 3;
-            angular(
-                [
-                    [x - w - 5, y + 12],
-                    [x - w * 0.5, y - 2],
-                    [x + w * 0.4, y - 3],
-                    [x + w + 5, y + 13],
-                    [x, y + 19],
-                ],
-                '#4a3a63',
-            );
+        } else {
+            // 방어판이 다 깨진 뒤에는 양옆에 부서진 판 조각만 남는다.
+            for (const side of [-1, 1]) {
+                ctx.lineWidth = 2.4;
+                polygon(
+                    ctx,
+                    [
+                        { x: side * 30, y: 24 },
+                        { x: side * 42, y: 30 },
+                        { x: side * 40, y: 42 },
+                        { x: side * 29, y: 40 },
+                    ],
+                    mix(pal.shade, pal.line, 0.2),
+                    pal.line,
+                );
+                polygon(
+                    ctx,
+                    [
+                        { x: side * 30, y: 24 },
+                        { x: side * 42, y: 30 },
+                        { x: side * 33, y: 33 },
+                    ],
+                    pal.mid,
+                );
+            }
         }
-        // Main shell with a lit dome and deep belly.
-        ctx.lineWidth = 5;
-        angular(
-            [
-                [-70, -40],
-                [-54, -78],
-                [-22, -92],
-                [30, -89],
-                [60, -73],
-                [72, -45],
-                [56, -8],
-                [28, 12],
-                [-40, 8],
-                [-62, -14],
-            ],
-            grad(-92, 14, [
-                [0, '#7d649e'],
-                [0.45, '#55436f'],
-                [1, '#332747'],
-            ]),
-        );
-        angular(
-            [
-                [-54, -78],
-                [-22, -92],
-                [30, -89],
-                [60, -73],
-                [34, -52],
-                [-30, -50],
-                [-52, -62],
-            ],
-            grad(-92, -48, [
-                [0, '#a68ac4'],
-                [1, '#77609c'],
-            ]),
-            null,
-        );
-        // Side cheek plates and belly shade.
-        angular(
-            [
-                [-68, -42],
-                [-34, -48],
-                [-32, -6],
-                [-56, -12],
-            ],
-            '#4c3a66',
-            null,
-        );
-        angular(
-            [
-                [34, -50],
-                [70, -45],
-                [56, -8],
-                [32, -4],
-            ],
-            '#423257',
-            null,
-        );
-        angular(
-            [
-                [-56, -12],
-                [56, -8],
-                [28, 12],
-                [-40, 8],
-            ],
-            '#2b203e',
-            null,
-        );
-        // Plate seams with a top highlight and rivets.
-        ctx.lineWidth = 3;
-        for (const seam of [
-            [
-                [-52, -62],
-                [-30, -50],
-                [34, -52],
-                [58, -64],
-            ],
-            [
-                [-34, -48],
-                [-32, -6],
-            ],
-            [
-                [34, -50],
-                [32, -4],
-            ],
-            [
-                [-56, -12],
-                [56, -8],
-            ],
-        ]) {
-            line(
-                ctx,
-                seam.map(([x, y]) => ({ x, y })),
-                '#2e2342',
-                3.4,
-            );
-            line(
-                ctx,
-                seam.map(([x, y]) => ({ x, y: y - 2.4 })),
-                '#9a7fb8',
-                1.6,
-            );
-        }
-        for (const [x, y] of [
-            [-44, -57],
-            [-14, -52],
-            [16, -53],
-            [46, -58],
-            [-33, -28],
-            [33, -28],
-            [-40, -11],
-            [40, -10],
-        ])
-            ellipse(ctx, x, y, 2.6, 2.6, crystalLit, '#2e2342');
-        // Glowing mineral veins crawling from the core across the shell.
-        for (const vein of [
-            [
-                [-14, -24],
-                [-34, -34],
-                [-48, -30],
-                [-60, -40],
-            ],
-            [
-                [14, -24],
-                [36, -36],
-                [50, -31],
-                [62, -42],
-            ],
-            [
-                [-8, -12],
-                [-24, -2],
-                [-42, 2],
-            ],
-            [
-                [9, -12],
-                [26, -1],
-                [44, 3],
-            ],
-            [
-                [0, -46],
-                [-6, -60],
-                [2, -74],
-            ],
-        ]) {
-            ctx.globalAlpha = 0.3 + pulse * 0.35 + (warm ? 0.3 : 0);
-            line(
-                ctx,
-                vein.map(([x, y]) => ({ x, y })),
-                warm ? '#ffb08a' : crystalLit,
-                4.6,
-            );
-            ctx.globalAlpha = 0.85;
-            line(
-                ctx,
-                vein.map(([x, y]) => ({ x, y })),
-                warm ? '#ffe0c2' : crystalPale,
-                1.8,
-            );
-            ctx.globalAlpha = 1;
-        }
-        // Shoulder pauldrons with crystal shards.
-        for (const side of [-1, 1]) {
-            ctx.save();
-            ctx.scale(side, 1);
-            ctx.lineWidth = 4;
-            angular(
-                [
-                    [44, -58],
-                    [74, -66],
-                    [88, -44],
-                    [76, -20],
-                    [50, -24],
-                    [40, -42],
-                ],
-                grad(-66, -20, [
-                    [0, '#8d74ad'],
-                    [1, '#45335e'],
-                ]),
-            );
-            angular(
-                [
-                    [44, -58],
-                    [74, -66],
-                    [66, -44],
-                    [46, -40],
-                ],
-                '#b79ad4',
-                null,
-            );
-            angular(
-                [
-                    [62, -62],
-                    [74, -80],
-                    [84, -60],
-                    [72, -50],
-                ],
-                crystal,
-            );
-            angular(
-                [
-                    [62, -62],
-                    [74, -80],
-                    [72, -50],
-                ],
-                crystalLit,
-                null,
-            );
-            ellipse(ctx, 60, -36, 3, 3, crystalLit, '#2e2342');
-            ctx.restore();
-        }
-        // Face plate: heavy brow, glowing eyes, fanged mouth.
-        ctx.lineWidth = 4;
-        angular(
-            [
-                [-47, -50],
-                [-29, -66],
-                [0, -61],
-                [28, -66],
-                [47, -51],
-                [35, -19],
-                [19, -7],
-                [-20, -6],
-                [-38, -21],
-            ],
-            grad(-66, -6, [
-                [0, exposed ? '#2f5f58' : '#403550'],
-                [1, exposed ? '#1d3d3a' : '#2a2138'],
-            ]),
-        );
-        angular(
-            [
-                [-47, -50],
-                [-29, -66],
-                [0, -61],
-                [28, -66],
-                [47, -51],
-                [38, -44],
-                [0, -51],
-                [-38, -44],
-            ],
-            '#5d4a7a',
-            null,
-        );
-        const eyeColor = warm ? '#ff8a76' : core;
-        for (const side of [-1, 1]) {
-            const x = side * 28;
-            glow(x, -42, 20, eyeColor, warm ? 0.75 : 0.5);
-            ctx.lineWidth = 3;
-            angular(
-                [
-                    [x - 12, -47],
-                    [x + 10, -51],
-                    [x + 11, -38],
-                    [x - 6, -32],
-                    [x - 12, -39],
-                ],
-                eyeColor,
-                '#241b33',
-            );
-            ellipse(ctx, x, -41, 3.4, 5, '#33203a');
-            ellipse(ctx, x - 2, -44, 1.6, 1.6, '#ffffff');
-            // Angled brow shadow makes the stare read at mobile size.
-            line(
-                ctx,
-                [
-                    { x: x - side * 13, y: -52 },
-                    { x: x + side * 11, y: -45 },
-                ],
-                '#241b33',
-                5,
-            );
-        }
-        // Core socket: metal ring, crystal diamond, pulsing heart.
-        glow(0, -24, exposed ? 58 : 40, exposed ? '#8ff5d8' : crystalLit, exposed ? 0.8 : 0.45);
-        ctx.lineWidth = 4;
-        angular(
-            [
-                [0, -50],
-                [19, -38],
-                [23, -20],
-                [12, -4],
-                [-12, -4],
-                [-23, -20],
-                [-19, -38],
-            ],
-            '#241b33',
-            crystal,
-        );
-        const heart = 1 + pulse * 0.14;
-        ctx.save();
-        ctx.translate(0, -25);
-        ctx.scale(heart, heart);
-        ctx.lineWidth = 3;
-        angular(
-            [
-                [0, -20],
-                [14, -2],
-                [0, 18],
-                [-14, -2],
-            ],
-            grad(-20, 18, [
-                [0, exposed ? '#ecfff4' : '#ffe9bd'],
-                [0.55, core],
-                [1, exposed ? '#3ec9a7' : '#d98a4b'],
-            ]),
-            '#241b33',
-        );
-        angular(
-            [
-                [0, -20],
-                [14, -2],
-                [0, 4],
-            ],
-            '#ffffff',
-            null,
-        );
-        angular(
-            [
-                [0, -11],
-                [6, -2],
-                [0, 9],
-                [-6, -2],
-            ],
-            exposed ? '#ffffff' : '#fff6db',
-            null,
-        );
-        ctx.restore();
-        sparkle(13, -40, 6, '#ffffff');
-        // Small fangs under the core.
-        ctx.lineWidth = 2.5;
+        // ── 얼굴: 점 눈 + 작은 입 + 볼터치 ──
+        const gaze =
+            view.chargeDir && (view.warm || view.charging)
+                ? screenDirection(view.chargeDir).x * 2.4
+                : 0;
+        const eyeY = -41;
+        const mouthY = -30;
         for (const side of [-1, 1])
-            angular(
-                [
-                    [side * 13 - 4, -3],
-                    [side * 13 + 4, -3],
-                    [side * 13, 6],
-                ],
-                '#f6ecd8',
-            );
+            ellipse(ctx, side * 25 + gaze * 0.6, -32, 7.2, 4.1, 'rgba(255,145,165,.55)');
+        const arcEye = (x, flip) => {
+            const pts = [];
+            for (let i = 0; i <= 8; i++) {
+                const t = i / 8;
+                pts.push({
+                    x: x - 5.4 + t * 10.8,
+                    y: eyeY + flip * Math.sin(t * Math.PI) * 3.6,
+                });
+            }
+            line(ctx, pts, pal.line, 2.9);
+        };
+        const blinkNow = face === 'round' && !still && time % 2900 < 120;
+        for (const side of [-1, 1]) {
+            const x = side * 14 + gaze;
+            if (face === 'sleepy' || blinkNow) {
+                arcEye(x, 1);
+            } else if (face === 'happy') {
+                arcEye(x, -1);
+            } else if (face === 'dizzy') {
+                const pts = [];
+                for (let i = 0; i <= 26; i++) {
+                    const t = i / 26;
+                    const angle = t * TAU * 1.7 + side;
+                    const r = 0.8 + t * 4.6;
+                    pts.push({ x: x + Math.cos(angle) * r, y: eyeY + Math.sin(angle) * r * 0.92 });
+                }
+                line(ctx, pts, pal.line, 2.2);
+            } else {
+                ellipse(ctx, x, eyeY, 3.4, 4.1, pal.line);
+                ellipse(ctx, x - 1.2, eyeY - 1.6, 1.25, 1.25, '#ffffff');
+            }
+        }
+        if (face === 'dizzy') {
+            const pts = [];
+            for (let i = 0; i <= 12; i++) {
+                const t = i / 12;
+                pts.push({ x: -6 + t * 12 + gaze, y: mouthY + Math.sin(t * Math.PI * 3) * 2.1 });
+            }
+            line(ctx, pts, pal.line, 2.4);
+        } else if (face === 'round') {
+            ctx.lineWidth = 2.3;
+            ellipse(ctx, gaze, mouthY + 1, 3.6, 4.2, pal.line);
+            ellipse(ctx, gaze, mouthY + 2.4, 1.9, 2, '#e88ca0');
+        } else {
+            const pts = [];
+            for (let i = 0; i <= 8; i++) {
+                const t = i / 8;
+                pts.push({
+                    x: -4.6 + t * 9.2 + gaze,
+                    y: mouthY - 1 + Math.sin(t * Math.PI) * 3.2,
+                });
+            }
+            line(ctx, pts, pal.line, 2.5);
+        }
+        if (face === 'sleepy' && !still) {
+            // 졸린 표시: 천천히 떠오르는 작은 z 하나만.
+            const rise = (time / 26) % 26;
+            ctx.globalAlpha = Math.max(0, 0.8 - rise / 34);
+            ctx.font = `900 ${15 + rise * 0.22}px system-ui, sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = mix(pal.crystal, pal.line, 0.15);
+            ctx.fillText('z', 37 + rise * 0.35, -56 - rise);
+            ctx.globalAlpha = 1;
+        }
         ctx.restore();
-        ctx.restore();
+    }
+    function drawOreTitan(point, ore, time, recoil, exposed, blink, coreHp) {
+        const plates = ore.bossPlates;
+        const hp = coreHp ?? ore.coreHp;
+        const age = time - (ore.lastHit ?? -Infinity);
+        const defeated = hp === 0;
+        const lowHp = plates === 1 || (plates === 0 && hp === 1);
+        const hitFlash = age >= 0 && age < 420;
+        const cracked = !defeated && (lowHp || hitFlash);
+        const openTarget = defeated || exposed || plates === 0 ? 1 : 0;
+        const open = bossOpenAmount(ore, openTarget, time);
+        const face = defeated ? 'happy' : cracked ? 'dizzy' : openTarget ? 'round' : 'sleepy';
+        drawBossDome(point, ore, {
+            time,
+            recoil,
+            blink,
+            face,
+            open,
+            plates,
+            cracked: lowHp && !defeated,
+            defeated,
+            warm: ore.stage === 'warn',
+            charging: ore.stage === 'charge',
+            chargeDir: ore.chargeDir,
+            flash: age >= 0 && age < 90 ? (1 - age / 90) ** 2 * 0.4 : 0,
+        });
+        const u = ore.r / 78;
         label(
             ctx,
-            exposed ? '대광맥 · 약점 노출!' : '대광맥',
+            exposed && !defeated ? '대광맥 · 약점 노출!' : plates === 0 ? '대광맥 코어' : '대광맥',
             point.x + recoil.x,
-            point.y + recoil.y - 166 * s,
-            Math.max(15, 20 * s),
-            exposed ? '#a9ffe4' : '#e9d5ff',
+            point.y + recoil.y - 131 * u,
+            Math.max(15, 20 * u),
+            exposed ? '#d4fcff' : '#e5ceff',
         );
     }
     function drawLodeCreatureFeet(point, ore, radius, time) {
@@ -4850,15 +4705,16 @@ export function createMineView(canvas, touchControls) {
         }
         ctx.restore();
     }
-    const arenaRunes = ringPoints(319, 12, 0.28);
+    const arenaCrystals = ringPoints(319, 12, 0.28);
     function paintFightBowl(state, boss) {
+        // 아레나 바닥: 룬·오라 링 대신 칼데라 위 연보라 결정 싹 테두리만 남겨
+        // 보스 돔과 같은 재질로 읽히게 한다. 상태 색은 코어 노출 때만 하늘색.
         const center = project(worldCenter);
         if (!isVisible(center, 480)) return;
         const rx = layout.turned ? tilt : 1;
         const ry = layout.turned ? 1 : tilt;
         const armored = boss.bossPlates > 0;
         const unstable = !armored && state.expedition.boss.coreHp === 1;
-        const hue = armored ? '#f39380' : unstable ? '#ed83ae' : '#79dcfb';
         const still = reducedMotion.matches;
         ctx.save();
         ellipse(
@@ -4867,7 +4723,7 @@ export function createMineView(canvas, touchControls) {
             center.y,
             378 * rx,
             378 * ry,
-            armored ? '#261e3c9c' : unstable ? '#391f46b5' : '#132b46b5',
+            armored ? '#2e2a4a9c' : unstable ? '#3a2c50b5' : '#1d3350b5',
         );
         ctx.lineWidth = 3;
         ellipse(
@@ -4877,34 +4733,24 @@ export function createMineView(canvas, touchControls) {
             337 * rx,
             337 * ry,
             null,
-            armored ? '#b477846f' : '#67b5ea86',
+            armored ? '#a396c46f' : '#5ce1e686',
         );
-        for (const [i, rune] of arenaRunes.entries()) {
-            const point = project({ x: worldCenter.x + rune.x, y: worldCenter.y + rune.y });
-            const pulse = still ? 0.5 : (Math.cos(state.time / 265 - i * 0.6) + 1) * 0.5;
-            ctx.globalAlpha = 0.28 + pulse * 0.5;
-            facetSpire(ctx, point.x, point.y, 8, 17 + pulse * 21, [
-                hue,
-                '#fff1d0',
-                '#2b2944',
-                '#ecfff4',
+        for (const [i, spot] of arenaCrystals.entries()) {
+            const point = project({ x: worldCenter.x + spot.x, y: worldCenter.y + spot.y });
+            const pulse = still ? 0.5 : (Math.cos(state.time / 420 - i * 0.6) + 1) * 0.5;
+            ellipse(ctx, point.x + 3, point.y + 3, 15, 5.5, '#1d193066');
+            facetSpire(ctx, point.x, point.y, 8, 15 + pulse * 7, [
+                i % 3 === 2 ? '#5ce1e6' : '#b57bff',
+                '#e5ceff',
+                '#5e547a',
+                '#ffffff',
             ]);
-            if (!still) ellipse(ctx, point.x - 3, point.y - 33 - pulse * 19, 2.8, 4.2, hue);
-            if (i % 2 === 0) {
-                const outside = project({
-                    x: worldCenter.x + rune.x * 1.3,
-                    y: worldCenter.y + rune.y * 1.3,
-                });
-                const elbow = {
-                    x: (point.x + outside.x) * 0.5 - 12,
-                    y: (point.y + outside.y) * 0.5 + 8,
-                };
-                const track = [point, elbow, outside];
-                ctx.globalAlpha = (unstable ? 0.45 : 0.24) + pulse * 0.24;
-                line(ctx, track, hue, 5);
-                line(ctx, track, '#fce8e2', 1.4);
-                ellipse(ctx, outside.x, outside.y - 9 - pulse * 10, 3.5, 5, hue);
-            }
+            facetSpire(ctx, point.x + 11, point.y + 3, 5, 9 + pulse * 4, [
+                '#e8b84b',
+                '#fff0a8',
+                '#a87c2a',
+                '#fff8dc',
+            ]);
         }
         ctx.restore();
     }
@@ -4967,12 +4813,30 @@ export function createMineView(canvas, touchControls) {
         }
         const rewardGlow = Math.max(0, Math.min((age - 330) / 370, (5600 - age) / 1700, 1));
         ctx.globalAlpha = rewardGlow * 0.63;
-        for (const [i, { x, y }] of arenaRunes.entries()) {
+        for (const [i, { x, y }] of arenaCrystals.entries()) {
             const rune = project({ x: worldCenter.x + x, y: worldCenter.y + y });
             const height = slow ? 51 : 38 + Math.cos(age / 381 - i * 0.8) * 24;
             line(ctx, [rune, { x: rune.x - 11, y: rune.y - height }], '#9ff9df', 4);
             ellipse(ctx, rune.x, rune.y, 13, 7, '#76cfb9');
         }
+        // 처치 연출: 작아진 돔이 ^_^ 얼굴로 앉아 있고 왕관에 꽃이 핀다.
+        const pop = 1 - (1 - Math.min(1, age / 420)) ** 3;
+        const defeatedBody = {
+            x: victoryMark?.at === at ? victoryMark.x : worldCenter.x,
+            y: victoryMark?.at === at ? victoryMark.y : worldCenter.y,
+            r: 42 * pop,
+        };
+        if (defeatedBody.r > 6)
+            drawBossDome(point, defeatedBody, {
+                time: state.time,
+                recoil: { x: 0, y: 0 },
+                blink: false,
+                face: 'happy',
+                open: 1,
+                plates: 0,
+                cracked: false,
+                defeated: true,
+            });
         ctx.globalAlpha = Math.min(1, age / 160, (5600 - age) / 650);
         label(ctx, '대광맥 격파!', point.x, point.y - 119, 37, '#fff6bd');
         ctx.restore();
