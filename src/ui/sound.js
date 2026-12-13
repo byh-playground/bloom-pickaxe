@@ -2,6 +2,8 @@
 // and wrapped in a small controller with a persisted on/off toggle. The
 // AudioContext is created lazily on the first user gesture so browsers do
 // not start it suspended or block boot while allocating the graph.
+import { createPresentationGate } from './event-gate.js';
+
 const storageKey = 'bloom-pickaxe:sound';
 
 function readEnabled() {
@@ -16,7 +18,9 @@ export function createSound() {
     let enabled = readEnabled();
     let context = null;
     let impactNoise = null;
-    let heard = new WeakSet();
+    // Dedupe by deterministic eventId, not object identity: rollback
+    // resimulation recreates mark objects for the same event.
+    const heard = createPresentationGate();
 
     function ensure() {
         if (!enabled) return null;
@@ -135,13 +139,17 @@ export function createSound() {
             ensure();
         },
         resetHeard() {
-            heard = new WeakSet();
+            heard.reset();
         },
         playMarks(state, { nearRadius = Infinity } = {}) {
             if (!enabled || context?.state !== 'running') return;
             for (const mark of state.marks) {
-                if (heard.has(mark) || state.time < mark.at) continue;
-                heard.add(mark);
+                if (state.time < mark.at) continue;
+                // Claim before the near-radius check: a far event is
+                // consumed silently rather than playing late if the
+                // player walks toward it within the mark's lifetime,
+                // and a resimulated copy is suppressed either way.
+                if (!heard.claim(mark.eventId)) continue;
                 if (
                     Number.isFinite(nearRadius) &&
                     Math.hypot(state.player.x - mark.x, state.player.y - mark.y) > nearRadius

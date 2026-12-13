@@ -56,19 +56,26 @@ export const MINE_MAX_BUFFERED_BYTES = MINE_SNAPSHOT_BYTES * 2;
 // prediction window, inputs reserved 4 ticks ahead of the seal, and the
 // predicted head primed 5 ticks past sealedThrough so a fresh local
 // command still lands on the head tick and runs on the next frame.
-// Soulmori primes 9/8, but a mine snapshot encode costs ~4 ms (Node,
-// fresh world) against soulmori's packed codec, so priming 9 ticks inside
-// the frame budget could never catch the seal in real time; 5/4 keeps
-// the same next-frame input latency with half the prime work.
-// maxHistoryBytes bounds the SDK-owned graph snapshot ring against the
-// adapter's estimateGraphBytes estimates (see replica.js for the
-// calibration). 64 MiB is GameKit's validation ceiling and an
-// accounting bound, not an allocation: at the 4 MiB checkpoint cap
-// (~380 explored chunks, 24 players) one graph estimates ~4.5 MiB and
-// the 13-entry ring ~59 MiB, so a grown world keeps predicting instead
-// of failing on history-capacity. The real memory bound remains the
-// window size; partial snapshots are the follow-up if ring memory
-// itself becomes the problem.
+// Soulmori primes 9/8, but a mine snapshot capture costs ~4 ms (Node,
+// fresh world; partial snapshots keep it there as the world grows,
+// encoding only active chunks + participants) against soulmori's packed
+// codec, so priming 9 ticks inside the frame budget could never catch
+// the seal in real time; 5/4 keeps the same next-frame input latency
+// with half the prime work.
+// maxGraphHistoryBytes bounds the SDK-owned graph snapshot ring against
+// the adapter's heap-scale estimateGraphBytes estimates (see replica.js
+// for the calibration). It is an accounting bound, not an allocation:
+// partial snapshots share cold chunks across the ring, so a grown world
+// estimates ~0.9 MiB per graph and ~12 MiB per 13-entry ring; only the
+// all-hot worst case (24 players scattered across ~380 explored chunks
+// at the 4 MiB checkpoint cap) reaches ~9.3 MiB per graph and ~121 MiB
+// per ring. 256 MiB is roughly twice that worst case, leaving headroom
+// for shard/mark bursts and coefficient error so a grown world keeps
+// predicting instead of failing on history-capacity, while staying at
+// half of GameKit's 512 MiB graph ceiling so the guard still catches a
+// runaway hot set. maxHistoryBytes stays at GameKit's 64 MiB ceiling:
+// it budgets retained byte snapshots, which this game does not use, and
+// the graph budget no longer derives from it (GameKit v0.67.67).
 export const MINE_NETWORK_SETTINGS = Object.freeze({
     protocol: MINE_PROTOCOL,
     tickRate: MINE_TICK_RATE,
@@ -81,6 +88,7 @@ export const MINE_NETWORK_SETTINGS = Object.freeze({
         reservationLeadTicks: 4,
         primeHeadroomTicks: 5,
         maxHistoryBytes: 64 * 1024 * 1024,
+        maxGraphHistoryBytes: 256 * 1024 * 1024,
     }),
     inputLimits: Object.freeze({
         inputDelayTicks: 0,

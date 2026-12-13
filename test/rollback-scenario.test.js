@@ -66,34 +66,42 @@ test('롤백: 해시는 확정 틱 기준으로만 보고된다', () => {
 test('롤백: 성장한 월드 그래프 추정 합산이 링 예산 안에 든다', async () => {
     const { estimateMineGraphBytes } = await import('../src/online/replica.js');
     const { MINE_NETWORK_SETTINGS } = await import('../src/online/network-settings.js');
-    // Checkpoint-cap scale: ~380 explored chunks, 24 players, rocks at
-    // the fresh-world ratio (~6.75 per chunk). The SDK ring holds
-    // windowTicks + 1 graphs; their estimate sum must fit the budget or
-    // a mature channel would fail on history-capacity.
-    const grown = {
-        encoded: {
-            fields: {
-                chunks: { entries: new Array(380) },
-                participants: { entries: new Array(24) },
-                state: { fields: { rocks: { items: new Array(2565) } } },
-            },
-        },
-    };
+    const graph = (counts) => ({ snapshot: { counts } });
     const ringEntries = MINE_NETWORK_SETTINGS.rollback.windowTicks + 1;
-    assert.ok(
-        estimateMineGraphBytes(grown) * ringEntries <=
-            MINE_NETWORK_SETTINGS.rollback.maxHistoryBytes,
-    );
+    const budget = MINE_NETWORK_SETTINGS.rollback.maxGraphHistoryBytes;
+    // All-hot worst case at checkpoint-cap scale: 24 players scattered
+    // so ~380 explored chunks are all active, rocks at the fresh-world
+    // ratio (~6.75 per chunk). Estimates are heap-scale (the adapter's
+    // coefficients); the SDK ring holds windowTicks + 1 graphs and
+    // their estimate sum must fit the graph budget or a mature channel
+    // would fail on history-capacity.
+    const allHot = graph({
+        hotChunks: 380,
+        coldChunks: 0,
+        participants: 24,
+        activeRocks: 2565,
+        shards: 0,
+    });
+    assert.ok(estimateMineGraphBytes(allHot) * ringEntries <= budget);
+    // Typical grown world: 262 explored chunks, one neighbourhood hot.
+    // Cold chunks are shared across the ring, so the estimate stays in
+    // low MiB per ring, not per graph.
+    const grown = graph({
+        hotChunks: 25,
+        coldChunks: 237,
+        participants: 2,
+        activeRocks: 170,
+        shards: 20,
+    });
+    assert.ok(estimateMineGraphBytes(grown) * ringEntries < 16 * 1024 * 1024);
     // Fresh-world scale estimates in low MiB, not token bytes.
-    const fresh = {
-        encoded: {
-            fields: {
-                chunks: { entries: new Array(40) },
-                participants: { entries: new Array(2) },
-                state: { fields: { rocks: { items: new Array(270) } } },
-            },
-        },
-    };
+    const fresh = graph({
+        hotChunks: 25,
+        coldChunks: 15,
+        participants: 2,
+        activeRocks: 170,
+        shards: 0,
+    });
     const freshEstimate = estimateMineGraphBytes(fresh);
     assert.ok(freshEstimate > 256 * 1024 && freshEstimate < 1024 * 1024);
 });

@@ -21,35 +21,67 @@ import { MINE_HASH_INTERVAL_TICKS, MINE_NETWORK_SETTINGS } from './network-setti
 // the participant but clear its held input so a dropped player stops
 // walking everywhere.
 //
-// Snapshot history uses GameKit's graph adapter (v0.67.66): a mine
-// checkpoint graph is ~0.3 MB of JSON and encoding it to bytes every
-// predicted tick would dominate the frame, so saveGraph hands the SDK the
-// encoded graph itself and the SDK owns the tick-keyed ring
-// (windowTicks + 1 entries). estimateGraphBytes reports a conservative
-// heap estimate from O(1) graph counts (never a JSON encoding, which
-// would resurrect the cost the graph form exists to avoid), and
-// exportConfirmed encodes only the retained confirmed graph for the
-// donor path.
+// Snapshot history uses GameKit's graph adapter (v0.67.66, graph budget
+// split in v0.67.67): saveGraph
+// hands the SDK a partial snapshot (world.captureSnapshot) — the encoded
+// dynamic part (active chunks + participants + pending events) plus
+// cold chunk arrays shared by reference under copy-on-write — and the
+// SDK owns the tick-keyed ring (windowTicks + 1 entries). A grown
+// channel's explored chunks therefore cost one shared copy across the
+// whole ring instead of a full world encode per predicted tick.
+// estimateGraphBytes prices a graph from the O(1) counts captured with
+// it (never a JSON encoding, which would resurrect the cost the graph
+// form exists to avoid), and exportConfirmed rebuilds the full
+// canonical checkpoint graph from the retained confirmed partial
+// snapshot for the donor path.
 const KIB = 1024;
 
-// Per-graph size estimate from O(1) counts. Measured on a fresh online
-// world (seed 17, 2 players, 300 ticks): 40 explored chunks, 270 rocks,
-// ~437 KiB of checkpoint JSON, ~1.2 MiB of heap for the encoded graph.
-// The coefficients track the JSON scale (~11 KiB per chunk), so the
-// estimate understates true heap by roughly 2x; that is deliberate.
-// GameKit caps maxHistoryBytes at 64 MiB, and pricing full heap would
-// make the 13-entry ring exceed any legal budget long before the
-// 4 MiB checkpoint cap (~380 chunks), killing a mature channel on
-// history-capacity. At JSON scale the cap-scale graph estimates
-// ~4.5 MiB and the ring ~59 MiB, inside the 64 MiB budget, so growth
-// degrades memory (bounded by the window) instead of failing the
-// replica. Partial snapshots remain the real fix for ring memory.
-export function estimateMineGraphBytes(graph) {
-    const fields = graph?.encoded?.fields ?? {};
-    const chunks = fields.chunks?.entries?.length ?? 0;
-    const participants = fields.participants?.entries?.length ?? 0;
-    const rocks = fields.state?.fields?.rocks?.items?.length ?? 0;
-    return 128 * KIB + chunks * 9 * KIB + participants * 16 * KIB + rocks * (KIB / 4);
+// Per-graph size estimate coefficients. The ring is priced at measured
+// heap scale (MINE_GRAPH_HEAP_ESTIMATE, the default and what the adapter
+// below binds explicitly) against rollback.maxGraphHistoryBytes in
+// network-settings.js; GameKit v0.67.67 split that graph budget out from
+// the 64 MiB byte-snapshot cap, so the estimate no longer has to
+// understate heap to fit a legal budget. Cold chunks price at their
+// marginal ring cost (a shared map entry), not their retained heap,
+// which the ring pays once across all entries: a typical grown world
+// (262 explored chunks, one neighbourhood hot) estimates ~0.9 MiB per
+// graph and ~12 MiB per 13-entry ring, matching the measured ring heap.
+// The all-hot worst case (24 players scattered so ~380 explored chunks
+// at the 4 MiB checkpoint cap are all hot) estimates ~9.3 MiB per graph
+// and ~121 MiB per ring, inside the 256 MiB budget with headroom for
+// shard/mark bursts and coefficient error, so a mature channel keeps
+// predicting instead of failing on history-capacity.
+//
+// MINE_GRAPH_ESTIMATE is the old JSON/wire scale (~11 KiB per chunk on
+// the wire, roughly half of heap). Nothing budgets against it any more;
+// it stays as the wire-scale reference for checkpoint-size reasoning.
+export const MINE_GRAPH_ESTIMATE = Object.freeze({
+    baseBytes: 128 * KIB,
+    hotChunkBytes: 9 * KIB,
+    coldChunkBytes: 256,
+    participantBytes: 16 * KIB,
+    activeRockBytes: KIB / 4,
+    shardBytes: KIB / 4,
+});
+export const MINE_GRAPH_HEAP_ESTIMATE = Object.freeze({
+    baseBytes: 256 * KIB,
+    hotChunkBytes: 20 * KIB,
+    coldChunkBytes: 256,
+    participantBytes: 16 * KIB,
+    activeRockBytes: KIB / 2,
+    shardBytes: KIB / 2,
+});
+
+export function estimateMineGraphBytes(graph, coefficients = MINE_GRAPH_HEAP_ESTIMATE) {
+    const counts = graph?.snapshot?.counts ?? {};
+    return (
+        coefficients.baseBytes +
+        (counts.hotChunks ?? 0) * coefficients.hotChunkBytes +
+        (counts.coldChunks ?? 0) * coefficients.coldChunkBytes +
+        (counts.participants ?? 0) * coefficients.participantBytes +
+        (counts.activeRocks ?? 0) * coefficients.activeRockBytes +
+        (counts.shards ?? 0) * coefficients.shardBytes
+    );
 }
 
 export function createMineReplica({ playerId, onHash = () => {}, onCorrection = () => {} }) {
@@ -76,15 +108,16 @@ export function createMineReplica({ playerId, onHash = () => {}, onCorrection = 
     function saveGraph() {
         return {
             tick: headTick,
-            encoded: world.serialize(),
+            snapshot: world.captureSnapshot(),
             held: Array.from(heldByPlayer, ([id, held]) => [id, held.x, held.y]),
         };
     }
 
     function loadGraph(graph) {
-        // world.restore decodes into fresh objects, so the retained graph
+        // The dynamic part decodes into fresh objects and cold chunks
+        // splice back as shared pristine arrays, so the retained graph
         // is not mutated and can be restored again.
-        world.restore(graph.encoded);
+        world.restoreSnapshot(graph.snapshot);
         heldByPlayer.clear();
         for (const [player, x, y] of graph.held) heldByPlayer.set(player, { x, y });
         headTick = graph.tick;
@@ -92,7 +125,10 @@ export function createMineReplica({ playerId, onHash = () => {}, onCorrection = 
 
     function exportConfirmed(graph) {
         return new TextEncoder().encode(
-            JSON.stringify({ snapshot: JSON.stringify(graph.encoded), held: graph.held }),
+            JSON.stringify({
+                snapshot: JSON.stringify(world.encodeSnapshot(graph.snapshot)),
+                held: graph.held,
+            }),
         );
     }
 
@@ -199,7 +235,8 @@ export function createMineReplica({ playerId, onHash = () => {}, onCorrection = 
                 adapter: {
                     saveGraph,
                     loadGraph,
-                    estimateGraphBytes: estimateMineGraphBytes,
+                    estimateGraphBytes: (graph) =>
+                        estimateMineGraphBytes(graph, MINE_GRAPH_HEAP_ESTIMATE),
                     exportConfirmed,
                     step: stepWorld,
                 },
