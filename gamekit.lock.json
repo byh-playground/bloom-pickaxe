@@ -1,5 +1,5 @@
 {
-    "distCommit": "52e168868fefecbb3721b50917aa190d2e03dcfb",
+    "distCommit": "7d0f311dafe0719fdb24e17a4cff9c0767cf1457",
     "modules": {
         "deterministic": {
             "file": "deterministic.js",
@@ -23,7 +23,7 @@
         },
         "multiplayer": {
             "file": "multiplayer.js",
-            "sha256": "8703e7a6749b27519c6ea0685dbd0721f38f1cd620640f6fdcfc2071de1a0881"
+            "sha256": "b5d494a686bb70ff00be1f5500e2945e3564a290417f6c4cabe2e867a9f895f6"
         },
         "pwa": {
             "file": "pwa.js",
@@ -43,12 +43,12 @@
         }
     },
     "repository": "byh-playground/bloom-gamekit",
-    "sourceCommit": "bbd46ad1866e0a246a9e44c80a54f0e435880bc9",
+    "sourceCommit": "62ba8f50db6b6994d4cf8553ae2ce3cc34dd71e9",
     "tools": {
         "pwa-build": {
             "file": "pwa-build.mjs",
             "sha256": "36422356cf48f7378eea98c52aacc373fd3618ee5a747bd103c7d7ebb0c84188"
         }
     },
-    "version": "v0.67.66"
+    "version": "v0.67.67"
 }

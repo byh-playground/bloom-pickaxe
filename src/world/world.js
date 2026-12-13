@@ -433,7 +433,8 @@ function breakOversizedChip(piece, remainingCuts = 2) {
 export function createMineWorld(seed = 17, { online = false } = {}) {
     let simulationTick = 0;
     let nextId = 0;
-    let eventId = 0;
+    // Presentation-event ordinals within the current tick; see mark().
+    const markOrdinals = new Map();
     const rng = oreRng(seed);
     const physics = createMinePhysics(online);
     const keys = Object.keys(minerals);
@@ -454,6 +455,13 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
     const chunks = new Map();
     const activeChunks = new Set();
     const liveChunks = new Set();
+    // Chunk rock arrays currently shared with retained partial snapshots
+    // (captureSnapshot). A shared array belongs to an inactive chunk and
+    // must never mutate in place: refreshChunks copy-on-writes it at
+    // activation, the only gateway through which an inactive chunk's
+    // rocks can start moving, fighting, or spawning again. WeakSet so
+    // versions the rollback ring drops stay collectable.
+    const sharedChunkArrays = new WeakSet();
     const depleted = [];
     const wireGeometry = new WeakMap();
     let neighborhood = '';
@@ -641,7 +649,18 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             activeChunks.add(key);
             const existing = chunks.get(key);
             if (existing) {
-                for (const rock of existing) {
+                // Copy-on-write: a chunk array shared with retained
+                // partial snapshots stays pristine for rollback; the
+                // live world continues on a deep copy. Cold chunks hold
+                // no references from dynamic state (captureSnapshot
+                // promotes any that do), so cloning the array alone
+                // cannot break identity with sessions or pending events.
+                let rocks = existing;
+                if (sharedChunkArrays.has(rocks)) {
+                    rocks = decodeStateGraph(encodeStateGraph(rocks));
+                    chunks.set(key, rocks);
+                }
+                for (const rock of rocks) {
                     physics.add(rock, rock.r * 1.1);
                     state.rocks.push(rock);
                 }
@@ -671,8 +690,41 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         ranking = null;
         refreshChunks();
     }
-    function mark(kind, x, y, ore, extra = {}) {
-        state.marks.push({ kind, x, y, ore, at: state.time, eventId: ++eventId, ...extra });
+    // Presentation events (marks) carry a deterministic eventId so the
+    // sound/HUD layer can deduplicate across rollback resimulation: the
+    // same event reached by prediction or by the confirmed path gets the
+    // same id, even though resimulation recreates the mark object. The
+    // id is built only from deterministic inputs — world seed, tick,
+    // kind, and a subject naming the actor/target identities involved
+    // (player id, rock uid, shard id) — never from positions or a
+    // running counter, both of which diverge between predicted and
+    // confirmed paths. Milestone events (upgrade to a level, a boss
+    // plate breaking, collecting a specific shard) omit the tick: their
+    // subject already identifies the occurrence, so an event predicted,
+    // rolled back, and later confirmed at a different tick still
+    // deduplicates instead of replaying its tone/toast. A per-tick
+    // ordinal disambiguates genuinely repeated same-subject events in
+    // one tick (two collapse warnings from one source); call order
+    // within a tick is deterministic for a given input set.
+    function actorKey(actor) {
+        if (!actor) return '-';
+        if (actor.polygon) return 'r' + actor.uid;
+        if (actor.shape) return 's' + actor.id;
+        if (typeof actor.id === 'string') return 'p' + actor.id;
+        return 'o' + actor.x + ':' + actor.y;
+    }
+    function mark(kind, x, y, ore, subject, extra = {}) {
+        pushMark(kind, x, y, ore, simulationTick, subject, extra);
+    }
+    function markMilestone(kind, x, y, ore, subject, extra = {}) {
+        pushMark(kind, x, y, ore, '*', subject, extra);
+    }
+    function pushMark(kind, x, y, ore, tick, subject, extra) {
+        const base = seed.toString(36) + ':' + tick + ':' + kind + ':' + subject;
+        const ordinal = (markOrdinals.get(base) ?? 0) + 1;
+        markOrdinals.set(base, ordinal);
+        const eventId = ordinal > 1 ? base + '#' + ordinal : base;
+        state.marks.push({ kind, x, y, ore, at: state.time, eventId, ...extra });
     }
     function aim(session, p) {
         const f = unit(p.x - session.player.x, p.y - session.player.y);
@@ -773,7 +825,11 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         actor.slamAt = state.time;
         slams++;
         const strength = clamp(speed / 190, 0.4, 1.25);
-        mark('slam', hit.x, hit.y, ore, { direction, strength, z: 6 });
+        mark('slam', hit.x, hit.y, ore, actorKey(actor) + '>' + actorKey(hit.actor), {
+            direction,
+            strength,
+            z: 6,
+        });
         if (hit.actor?.polygon && !finishers.has(hit.actor)) {
             const other = hit.actor;
             const incoming = Math.max(0, -direction.x * hit.nx - direction.y * hit.ny);
@@ -793,7 +849,11 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                     if (owner?.player.hp && !actor.boss) {
                         fractureOnImpact(owner, actor, hit, direction);
                         fractureOnImpact(owner, other, hit, direction, true);
-                        mark('bait', hit.x, hit.y, ore, { direction, strength: 1.4, z: 8 });
+                        mark('bait', hit.x, hit.y, ore, actorKey(actor) + '>' + actorKey(other), {
+                            direction,
+                            strength: 1.4,
+                            z: 8,
+                        });
                     }
                 } else if (
                     actor.stage === 'charge' &&
@@ -813,12 +873,19 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                         distance(hunter.player, actor) <= guardianAwareness
                     ) {
                         fractureOnImpact(hunter, other, hit, direction, true);
-                        mark('goldChain', hit.x, hit.y, other.id, {
-                            direction,
-                            strength: 1.65,
-                            z: 8,
-                            durationMs: 1650,
-                        });
+                        mark(
+                            'goldChain',
+                            hit.x,
+                            hit.y,
+                            other.id,
+                            actorKey(actor) + '>' + actorKey(other),
+                            {
+                                direction,
+                                strength: 1.65,
+                                z: 8,
+                                durationMs: 1650,
+                            },
+                        );
                     }
                 }
             }
@@ -922,10 +989,18 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                 session.swing.holdUntil = holdMiningContact(session, target, miningHitstopMs);
                 session.swing.endsAt += miningHitstopMs;
             }
-            mark('cut', spot.x, spot.y, ore, { z, direction, strength });
+            mark('cut', spot.x, spot.y, ore, session.id + '>' + actorKey(target), {
+                z,
+                direction,
+                strength,
+            });
         } else {
             kick(session.player, { x: -direction.x, y: -direction.y }, 44, 0.38);
-            mark('clink', spot.x, spot.y, ore, { z, direction, strength: 0.6 });
+            mark('clink', spot.x, spot.y, ore, session.id + '>' + actorKey(target), {
+                z,
+                direction,
+                strength: 0.6,
+            });
             session.message =
                 pickaxes[minerals[ore].tier].name + '부터 ' + minerals[ore].name + ' 채굴 가능';
         }
@@ -933,7 +1008,11 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
     function strikeBoss(session, action, direction, spot, z) {
         const boss = action.target;
         if (!action.plan || state.time >= boss.exposedUntilMs) {
-            mark('clink', spot.x, spot.y, boss.id, { direction, strength: 0.85, z });
+            mark('clink', spot.x, spot.y, boss.id, session.id + '>' + actorKey(boss), {
+                direction,
+                strength: 0.85,
+                z,
+            });
             session.message = action.plan
                 ? '대광맥의 껍질이 닫혔어요. 돌진을 피하거나 광석에 부딪치게 유도하세요.'
                 : '금 곡괭이를 만들면 대광맥을 깰 수 있어요.';
@@ -957,11 +1036,18 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                 player.hp++;
                 healed = true;
             }
-            mark('bossAssist', session.player.x, session.player.y, boss.id, {
-                target: { x: evader.player.x, y: evader.player.y },
-                durationMs: 2100,
-                ...(healed && { healed }),
-            });
+            mark(
+                'bossAssist',
+                session.player.x,
+                session.player.y,
+                boss.id,
+                session.id + '>' + evader.id + '@' + boss.bossPlates + '/' + boss.coreHp,
+                {
+                    target: { x: evader.player.x, y: evader.player.y },
+                    durationMs: 2100,
+                    ...(healed && { healed }),
+                },
+            );
         }
         const coreExposed = boss.bossPlates === 0;
         if (coreExposed) boss.coreHp--;
@@ -972,19 +1058,28 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             ? beginFinisher(session, { ...action, plan: planShatter(boss, direction), direction })
             : holdMiningContact(session, boss, duration);
         session.swing.endsAt += duration;
-        mark(coreExposed ? 'bossCoreHit' : 'bossPlate', spot.x, spot.y, boss.id, {
-            direction,
-            strength: coreExposed ? 1.8 : 1.4,
-            z,
-        });
+        markMilestone(
+            coreExposed ? 'bossCoreHit' : 'bossPlate',
+            spot.x,
+            spot.y,
+            boss.id,
+            actorKey(boss) + ':' + (coreExposed ? boss.coreHp : boss.bossPlates),
+            { direction, strength: coreExposed ? 1.8 : 1.4, z },
+        );
         if (!finishing) {
-            mark('cut', spot.x, spot.y, boss.id, { direction, strength: 1.2, z });
+            mark('cut', spot.x, spot.y, boss.id, session.id + '>' + actorKey(boss), {
+                direction,
+                strength: 1.2,
+                z,
+            });
             session.message =
                 boss.bossPlates === 0
                     ? '대광맥의 코어가 드러났어요. 연속 돌진이 끝나면 반격하세요.'
                     : '대광맥 껍질이 깨졌어요. 남은 껍질 ' + boss.bossPlates + '장.';
             if (!coreExposed && boss.bossPlates === 0) {
-                mark('bossCoreOpen', boss.x, boss.y, boss.id, { strength: 2.1 });
+                markMilestone('bossCoreOpen', boss.x, boss.y, boss.id, actorKey(boss), {
+                    strength: 2.1,
+                });
                 boss.quake = { nextAt: state.time + duration + 350, beats: 2, opens: false };
             } else if (boss.bossPlates === 2 || boss.bossPlates === 1) {
                 const beats = boss.bossPlates === 1 ? 3 : 2;
@@ -1026,9 +1121,13 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         session.message = passage.label + '를 지났어요.';
         if (passage.level === 5) {
             session.message = '귀환 캠프에 도착했어요. 대광맥 원정 완주!';
-            mark('expeditionReturn', player.x, player.y, 'diamond');
+            markMilestone('expeditionReturn', player.x, player.y, 'diamond', session.id, {
+                playerId: session.id,
+            });
         } else {
-            mark('passage', player.x, player.y, 'gold');
+            mark('passage', player.x, player.y, 'gold', session.id + ':' + passage.level, {
+                playerId: session.id,
+            });
         }
         return true;
     }
@@ -1047,7 +1146,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         const holdUntil = holdMiningContact(session, target, finisherHitstopMs);
         target.lastHit = state.time;
         const { x, y } = contactPoint(action);
-        mark('finisher', x, y, target.id, {
+        mark('finisher', x, y, target.id, session.id + '>' + actorKey(target), {
             direction,
             strength: 1.4,
             z: 14,
@@ -1225,7 +1324,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             );
         }
         const spot = contactPoint({ target, local });
-        mark('split', spot.x, spot.y, target.ore ?? target.id, {
+        mark('split', spot.x, spot.y, target.ore ?? target.id, actorKey(target), {
             direction,
             z: target.z === undefined ? 12 : target.z + 4,
             strength: target.polygon && !result.base.length ? 1.3 : 0.95,
@@ -1259,7 +1358,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                 claim,
             );
         }
-        mark('bossVictory', boss.x, boss.y, boss.id, { strength: 1.8 });
+        markMilestone('bossVictory', boss.x, boss.y, boss.id, actorKey(boss), { strength: 1.8 });
     }
     function tryUpgrade(session) {
         const next = pickaxes[session.level + 1];
@@ -1270,7 +1369,17 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         session.level++;
         ranking = null;
         session.stats.upgrades++;
-        mark('upgrade', session.player.x, session.player.y, next.ore);
+        markMilestone(
+            'upgrade',
+            session.player.x,
+            session.player.y,
+            next.ore,
+            session.id + ':' + session.level,
+            {
+                playerId: session.id,
+                level: session.level,
+            },
+        );
         session.message = next.name + ' 완성!';
     }
     function moveActor(actor, dx, dy, slide = true) {
@@ -1326,10 +1435,18 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         kick(player, { x: -direction.x, y: -direction.y }, speed * 0.62, 0.65);
         if (receiver) {
             kick(other, direction, speed * 0.68, 0.85);
-            mark('slam', hit.x, hit.y, ore, { direction, strength: 0.82, z: 9 });
+            mark('slam', hit.x, hit.y, ore, session.id + '>' + receiver.id, {
+                direction,
+                strength: 0.82,
+                z: 9,
+            });
             return;
         }
-        mark('slam', hit.x, hit.y, ore, { direction, strength: 1.1, z: 9 });
+        mark('slam', hit.x, hit.y, ore, session.id + '>' + actorKey(other), {
+            direction,
+            strength: 1.1,
+            z: 9,
+        });
         const armed = other.primed && session.level >= minerals[ore].tier;
         const rollSpeed = armed ? Math.max(speed, ramSpeed) * 1.45 : speed * 0.46;
         kick(other, direction, rollSpeed / Math.sqrt(impactMass(other)), 1.1);
@@ -1349,7 +1466,11 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         const strength = source.boss ? 1.28 : 1.05;
         player.impactOre = ore;
         kick(player, direction, 100 + speed * 0.68, strength);
-        mark('hurt', hit.x, hit.y, ore, { direction, strength, z: 10 });
+        mark('hurt', hit.x, hit.y, ore, session.id + '<' + actorKey(source) + ':' + cause, {
+            direction,
+            strength,
+            z: 10,
+        });
         const recoil = { x: -direction.x, y: -direction.y };
         kick(source, recoil, (speed * 0.26) / impactMass(source), 0.38);
         if (!player.hp) {
@@ -1460,7 +1581,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
     }
     function queueCollapse(source, x, y, kind, radius, durationMs, innerRadius = 0) {
         collapses.push({ x, y, source, at: state.time + durationMs, kind, radius, innerRadius });
-        mark(kind + 'Warn', x, y, source.id, {
+        mark(kind + 'Warn', x, y, source.id, actorKey(source), {
             radius,
             durationMs,
             ...(innerRadius && { innerRadius }),
@@ -1477,7 +1598,9 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             }
             boss.exposedUntilMs = state.time + bossCrashOpeningMs;
             boss.stageUntil = boss.exposedUntilMs;
-            mark('bossOpen', boss.x, boss.y, boss.id, { durationMs: bossCrashOpeningMs });
+            mark('bossOpen', boss.x, boss.y, boss.id, actorKey(boss), {
+                durationMs: bossCrashOpeningMs,
+            });
             return;
         }
         if (quake.core && quake.beats <= 2) {
@@ -1516,7 +1639,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             if (collapse.at > state.time) continue;
             collapses.splice(i, 1);
             const { x, y, source, kind, radius, innerRadius } = collapse;
-            mark(kind, x, y, source.id, {
+            mark(kind, x, y, source.id, actorKey(source), {
                 radius,
                 strength: 1.45,
                 ...(innerRadius && { innerRadius }),
@@ -1604,7 +1727,9 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                         const duration = hit?.actor?.polygon ? bossCrashOpeningMs : bossBreatherMs;
                         rock.exposedUntilMs = state.time + duration;
                         rock.stageUntil = Math.max(rock.stageUntil, rock.exposedUntilMs);
-                        mark('bossOpen', rock.x, rock.y, rock.id, { durationMs: duration });
+                        mark('bossOpen', rock.x, rock.y, rock.id, actorKey(rock), {
+                            durationMs: duration,
+                        });
                     }
                 }
             } else if (rock.stage === 'recover') {
@@ -1675,9 +1800,10 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         if (!session) return true;
         session.bag[shard.ore] += shard.amount;
         session.stats.pickups++;
-        mark('collect', shard.x, shard.y, shard.ore, {
+        markMilestone('collect', shard.x, shard.y, shard.ore, actorKey(shard), {
             target: { x: session.player.x, y: session.player.y },
             amount: shard.amount,
+            playerId: session.id,
         });
         return false;
     }
@@ -1711,11 +1837,18 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             target: hit?.actor ?? null,
             contacted: false,
         };
-        mark('swing', session.player.x, session.player.y, pickaxes[session.level].ore ?? 'stone');
+        mark(
+            'swing',
+            session.player.x,
+            session.player.y,
+            pickaxes[session.level].ore ?? 'stone',
+            session.id,
+        );
     }
 
     function tick(inputs) {
         state.time = (++simulationTick * 1000) / tickRate;
+        markOrdinals.clear();
         const dt = tickMs / 1000;
         refreshChunks();
         releaseFinishers();
@@ -1959,7 +2092,6 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             seed,
             simulationTick,
             nextId,
-            eventId,
             rngState: rng.state,
             slams,
             victoryAtMs,
@@ -2000,8 +2132,92 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         }
         return (hash >>> 0).toString(16).padStart(8, '0');
     }
+    // Partial snapshots for the rollback ring. Encoding the whole
+    // explored world every predicted tick costs tens of milliseconds and
+    // ~11 MiB of heap per graph once a channel has explored hundreds of
+    // chunks, yet almost all of that state is inactive: rocks in chunks
+    // outside every participant's active neighbourhood have no physics
+    // body, never step, and cannot be reached by any interaction (every
+    // mutation path — movement, strikes, slams, fractures, respawns —
+    // requires an active chunk). So a partial snapshot encodes only the
+    // dynamic part (participants, shards, marks, pending events, and
+    // hot chunks: active chunks plus any inactive chunk still referenced
+    // by dynamic state) and shares cold chunk arrays by reference.
+    // Shared arrays are immutable in practice: captureSnapshot promotes
+    // referenced chunks to hot, and refreshChunks copy-on-writes a
+    // shared array before activation lets it mutate again. Restoring
+    // splices the pristine cold arrays back in; encodeSnapshot rebuilds
+    // the full canonical checkpoint graph for checkpoint donation, byte
+    // for byte what serialize() would have produced at capture time.
+    function captureSnapshot() {
+        const referenced = new Set();
+        for (const rock of finishers.keys()) referenced.add(rock);
+        for (const { action } of impactFractures)
+            if (action.target?.polygon) referenced.add(action.target);
+        for (const { source } of collapses) referenced.add(source);
+        for (const session of participants.values())
+            for (const actor of [
+                session.target?.actor,
+                session.breaking?.target,
+                session.swing?.target,
+            ])
+                if (actor?.polygon) referenced.add(actor);
+        const hotChunks = new Map();
+        const coldChunks = new Map();
+        for (const [key, rocks] of chunks) {
+            // A rock holding a session reference (ram/bait/evader) also
+            // promotes its chunk: the session is dynamic, so sharing the
+            // rock would freeze a stale session identity into the ring.
+            const hot =
+                activeChunks.has(key) ||
+                rocks.some((rock) => referenced.has(rock) || rock.ram || rock.bait || rock.evader);
+            if (hot) hotChunks.set(key, rocks);
+            else {
+                coldChunks.set(key, rocks);
+                sharedChunkArrays.add(rocks);
+            }
+        }
+        const graph = checkpointGraph();
+        graph.chunks = hotChunks;
+        return {
+            tick: simulationTick,
+            dynamic: encodeStateGraph(graph),
+            coldChunks,
+            chunkOrder: Array.from(chunks.keys()),
+            counts: {
+                hotChunks: hotChunks.size,
+                coldChunks: coldChunks.size,
+                participants: participants.size,
+                activeRocks: state.rocks.length,
+                shards: state.shards.length,
+                marks: state.marks.length,
+            },
+        };
+    }
+    function decodeSnapshot(partial) {
+        const graph = decodeStateGraph(partial.dynamic);
+        if (!graph || graph.v !== 1 || graph.seed !== seed)
+            throw new Error('Invalid mine checkpoint');
+        const hotChunks = graph.chunks;
+        const allChunks = new Map();
+        for (const key of partial.chunkOrder)
+            allChunks.set(key, hotChunks.get(key) ?? partial.coldChunks.get(key));
+        graph.chunks = allChunks;
+        return graph;
+    }
+    function restoreSnapshot(partial) {
+        applyCheckpoint(decodeSnapshot(partial));
+        for (const rocks of partial.coldChunks.values()) sharedChunkArrays.add(rocks);
+    }
+    // Full canonical checkpoint encoding of a partial snapshot, for the
+    // donor path (exportConfirmed). Cold arrays are only read.
+    function encodeSnapshot(partial) {
+        return encodeStateGraph(decodeSnapshot(partial));
+    }
     function restore(encoded) {
-        const graph = decodeStateGraph(encoded);
+        applyCheckpoint(decodeStateGraph(encoded));
+    }
+    function applyCheckpoint(graph) {
         if (!graph || graph.v !== 1 || graph.seed !== seed)
             throw new Error('Invalid mine checkpoint');
         for (const rock of state.rocks) physics.remove(rock);
@@ -2009,7 +2225,6 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             if (session.player.hp > 0) physics.remove(session.player);
         simulationTick = graph.simulationTick;
         nextId = graph.nextId;
-        eventId = graph.eventId;
         rng.state = graph.rngState;
         slams = graph.slams;
         victoryAtMs = graph.victoryAtMs;
@@ -2051,6 +2266,9 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             snapshot,
             serialize,
             restore,
+            captureSnapshot,
+            restoreSnapshot,
+            encodeSnapshot,
             stateHash,
             dispose: physics.dispose,
         };

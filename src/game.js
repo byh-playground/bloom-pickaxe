@@ -7,6 +7,7 @@ import {
 } from './world/spawn.js';
 import { createMineView } from './render/view.js';
 import { createStick } from './ui/stick.js';
+import { createPresentationGate } from './ui/event-gate.js';
 import { createOnlineClient, createPlayback } from './online/client.js';
 import { DEFAULT_EMOTES } from './vendor/gamekit/emotes.js';
 
@@ -96,6 +97,20 @@ export function createGameSession({
     let rankKey = '';
     let progressKey = '';
     let expeditionKind = null;
+    // Milestone toasts (upgrade, expedition complete) claim the mark's
+    // deterministic eventId so a predicted toast that rolls back and
+    // re-confirms does not toast twice. The synthetic key is claimed
+    // alongside as a fallback for when the mark already expired from
+    // the snapshot; either key suppresses the repeat.
+    const toastGate = createPresentationGate();
+    function claimToast(state, kind, syntheticKey) {
+        const mark = state.marks?.findLast(
+            (entry) => entry.kind === kind && entry.playerId === localPlayerId(),
+        );
+        const fresh = toastGate.claim(syntheticKey);
+        const markFresh = mark ? toastGate.claim(mark.eventId) : true;
+        return fresh && markFresh;
+    }
     let wasOnline = false;
     let everOnline = false;
     const held = new Set();
@@ -413,7 +428,10 @@ export function createGameSession({
             updateText(nextTool, next ? '다음 · ' + next.name : '다이아 곡괭이 완성');
             for (const { id, item } of ingredients)
                 item.hidden = next ? !(id in next.recipe) : false;
-            if (upgraded)
+            if (
+                upgraded &&
+                claimToast(state, 'upgrade', 'toast:upgrade:' + localPlayerId() + ':' + state.level)
+            )
                 toast(
                     `${current.name} 완성!`,
                     next
@@ -439,7 +457,15 @@ export function createGameSession({
         if (kind !== expeditionKind) {
             if (expeditionKind !== null && kind === 'boss')
                 toast('대광맥에 도착했어요', '방어판을 벗기고 핵을 노리세요.', 'expedition');
-            else if (expeditionKind !== null && state.expedition?.completed)
+            else if (
+                expeditionKind !== null &&
+                state.expedition?.completed &&
+                claimToast(
+                    state,
+                    'expeditionReturn',
+                    'toast:expedition-complete:' + localPlayerId(),
+                )
+            )
                 toast('원정 완주!', '다이아 곡괭이를 완성했어요.', 'expedition');
             expeditionKind = kind;
         }
@@ -606,6 +632,7 @@ export function createGameSession({
             renderedLevel = -1;
             progressKey = '';
             expeditionKind = null;
+            toastGate.reset();
             sound.resetHeard();
             startOffline();
             canvas.focus({ preventScroll: true });
