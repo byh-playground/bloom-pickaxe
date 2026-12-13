@@ -11,6 +11,13 @@ PICKAXE_CHANNELS = "4"
 name = "PICKAXE_ROOM"
 class_name = "PickaxeRoom"
 
+# v1 is the pre-renewal worker's GameChannel Durable Object class.
 [[migrations]]
 tag = "v1"
+new_classes = ["GameChannel"]
+
+# Replace it with PickaxeRoom; the old channel state is discarded.
+[[migrations]]
+tag = "v2"
+deleted_classes = ["GameChannel"]
 new_sqlite_classes = ["PickaxeRoom"]
