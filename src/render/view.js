@@ -2546,7 +2546,6 @@ export function createMineView(canvas, touchControls) {
         const warm = ore.stage === 'warn';
         const core = exposed ? '#bcffec' : plates < 2 ? '#ffad78' : '#f0c487';
         const border = '#292631';
-        const color = plates < 2 ? '#bc6372' : '#9c82be';
         const s = ore.r / 78;
         const beat = time < (ore.hitstopUntil ?? 0) ? (ore.hitstopAt ?? time) : time;
         const stride = attacking ? beat / 74 : beat / 210;
@@ -2583,11 +2582,86 @@ export function createMineView(canvas, touchControls) {
             }
             ctx.globalAlpha = 1;
         }
+        // Ground presence: scorched ring, glowing cracks and drifting motes
+        // so the titan reads as the arena centrepiece, not a big rock.
+        const pulse = reducedMotion.matches ? 0.6 : 0.5 + 0.5 * Math.sin(beat / 360);
+        ellipse(ctx, 0, 9, 100, 27, '#241d3866');
+        ellipse(ctx, 0, 8, 84, 22, '#3a2c5540');
+        ctx.lineWidth = 3;
+        ellipse(ctx, 0, 8, 94, 25, null, exposed ? '#7ef0d0aa' : '#a684d866');
+        ctx.lineWidth = 2;
+        ctx.setLineDash([10, 14]);
+        ctx.lineDashOffset = reducedMotion.matches ? 0 : -beat / 60;
+        ellipse(ctx, 0, 8, 106, 29, null, warm ? '#ff9a7acc' : '#c9a6ff55');
+        ctx.setLineDash([]);
+        for (let i = 0; i < 7; i++) {
+            const a = (i / 7) * TAU + 0.4;
+            const inner = { x: Math.cos(a) * 58, y: 8 + Math.sin(a) * 16 };
+            const mid = {
+                x: Math.cos(a + 0.16) * 82,
+                y: 8 + Math.sin(a + 0.16) * 23,
+            };
+            const outer = { x: Math.cos(a - 0.08) * 96, y: 8 + Math.sin(a - 0.08) * 26 };
+            ctx.globalAlpha = 0.35 + pulse * 0.4;
+            line(ctx, [inner, mid, outer], exposed ? '#8ff5d8' : '#c39aff', 2.4);
+            ctx.globalAlpha = 1;
+        }
+        if (!reducedMotion.matches)
+            for (let i = 0; i < 9; i++) {
+                const a = i * 2.4 + beat / 1400;
+                const rise = ((beat / 14 + i * 37) % 90) - 10;
+                ctx.globalAlpha = 0.25 + 0.5 * Math.abs(Math.sin(beat / 300 + i));
+                ellipse(
+                    ctx,
+                    Math.cos(a) * (74 + (i % 3) * 16),
+                    -rise,
+                    2.2,
+                    2.2,
+                    exposed ? '#b8ffe9' : '#e3c8ff',
+                );
+            }
+        ctx.globalAlpha = 1;
+        const grad = (y0, y1, stops) => {
+            const g = ctx.createLinearGradient(0, y0, 0, y1);
+            for (const [at, c] of stops) g.addColorStop(at, c);
+            return g;
+        };
+        const glow = (x, y, r, c, alpha) => {
+            const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+            g.addColorStop(0, c);
+            g.addColorStop(1, c + '00');
+            ctx.globalAlpha = alpha;
+            ellipse(ctx, x, y, r, r, g);
+            ctx.globalAlpha = 1;
+        };
+        const sparkle = (x, y, r, c) => {
+            ctx.globalAlpha = 0.55 + pulse * 0.45;
+            line(
+                ctx,
+                [
+                    { x: x - r, y },
+                    { x: x + r, y },
+                ],
+                c,
+                2,
+            );
+            line(
+                ctx,
+                [
+                    { x, y: y - r },
+                    { x, y: y + r },
+                ],
+                c,
+                2,
+            );
+            ctx.globalAlpha = 1;
+        };
         if (plates === 0) {
             const lift = -73 + Math.sin(stride) * 5;
             const unstable = coreHp === 1;
             const color = exposed ? '#aaffed' : warm ? '#ffc279' : unstable ? '#f78cbd' : '#73e0fa';
             ctx.translate(0, lift);
+            glow(0, -6, 105, color, 0.4);
             ctx.lineWidth = 4;
             ellipse(ctx, 0, 20, 118, 34, '#91dbe136', color);
             for (const side of [-1, 1]) {
@@ -2705,178 +2779,519 @@ export function createMineView(canvas, touchControls) {
                 ],
                 '#effff0',
             );
+            for (const side of [-1, 1]) {
+                ellipse(ctx, side * 11, -14, 4.4, 6, '#22384a');
+                ellipse(ctx, side * 11 - 1.4, -17, 1.7, 1.7, '#ffffff');
+            }
+            sparkle(24, -34, 8, '#ffffff');
             ctx.restore();
             label(ctx, '대광맥 코어', point.x, point.y - 171, 23, color);
             return;
         }
-        for (const side of [-1, 1]) {
-            const joint = Math.sin(stride * (side === -1 ? 1 : -1)) * (attacking ? 10 : 3);
-            for (const rear of [true, false]) {
-                const knee = side * (rear ? 68 : 83);
-                const end = knee + side * (rear ? 13 : 21);
+        const low = plates < 2;
+        const crystal = low ? '#c96a86' : '#9a74c9';
+        const crystalLit = low ? '#f2b3c4' : '#d9b8ff';
+        const crystalPale = low ? '#ffe3ea' : '#f3e6ff';
+        const crystalDeep = low ? '#7e3c55' : '#5f478a';
+        // Armoured legs: thick segmented limbs, crystal knees, clawed feet.
+        for (const rear of [true, false])
+            for (const side of [-1, 1]) {
+                const joint = Math.sin(stride * (side === -1 ? 1 : -1)) * (attacking ? 10 : 3);
+                const knee = side * (rear ? 72 : 88);
+                const end = knee + side * (rear ? 14 : 24);
                 const lift = rear ? joint : -joint;
-                const height = rear ? -3 : 16;
-                const leg = [
-                    { x: side * 40, y: rear ? -31 : -18 },
-                    { x: knee, y: height - 26 },
-                    { x: end, y: height + lift },
-                ];
-                line(ctx, leg, border, rear ? 19 : 23);
-                line(ctx, leg, rear ? '#544564' : '#746181', rear ? 11 : 14);
-                ellipse(ctx, knee, height - 26, 6, 5, color, border);
-                ctx.lineWidth = 4;
+                const height = rear ? -2 : 18;
+                const hip = { x: side * 42, y: rear ? -34 : -20 };
+                const kneeP = { x: knee, y: height - 30 };
+                const footP = { x: end, y: height + lift };
+                line(ctx, [hip, kneeP, footP], border, rear ? 25 : 30);
+                line(ctx, [hip, kneeP, footP], rear ? '#4c3d63' : '#66517f', rear ? 16 : 20);
+                line(
+                    ctx,
+                    [
+                        { x: hip.x, y: hip.y - 5 },
+                        { x: kneeP.x, y: kneeP.y - 5 },
+                        { x: footP.x, y: footP.y - 5 },
+                    ],
+                    rear ? '#6a5688' : '#8d74ad',
+                    5,
+                );
+                // Segment bands across the shin.
+                for (const t of [0.35, 0.62]) {
+                    const bx = kneeP.x + (footP.x - kneeP.x) * t;
+                    const by = kneeP.y + (footP.y - kneeP.y) * t;
+                    line(
+                        ctx,
+                        [
+                            { x: bx - 7, y: by - 3 },
+                            { x: bx + 7, y: by + 3 },
+                        ],
+                        '#372b4d',
+                        4,
+                    );
+                }
+                glow(kneeP.x, kneeP.y, 17, crystalLit, 0.5);
+                ctx.lineWidth = 3;
                 angular(
                     [
-                        [end - 13, height + lift],
-                        [end, height + lift - 8],
-                        [end + 14, height + lift + 3],
-                        [end + 8, height + lift + 10],
-                        [end - 11, height + lift + 9],
+                        [kneeP.x, kneeP.y - 10],
+                        [kneeP.x + 8, kneeP.y],
+                        [kneeP.x, kneeP.y + 10],
+                        [kneeP.x - 8, kneeP.y],
                     ],
-                    '#504252',
+                    crystal,
                 );
+                angular(
+                    [
+                        [kneeP.x, kneeP.y - 10],
+                        [kneeP.x + 8, kneeP.y],
+                        [kneeP.x, kneeP.y + 2],
+                    ],
+                    crystalLit,
+                    null,
+                );
+                // Three claw toes gripping the ground.
+                ctx.lineWidth = 3.5;
+                for (const toe of [-1, 0, 1])
+                    angular(
+                        [
+                            [footP.x + toe * 11 - 6, footP.y + 2],
+                            [footP.x + toe * 13, footP.y - 7],
+                            [footP.x + toe * 13 + side * 7, footP.y + 6],
+                            [footP.x + toe * 11 + 5, footP.y + 10],
+                        ],
+                        toe === 0 ? '#6a5688' : '#57456e',
+                    );
             }
+        // Breathing shell group: crown, body, face and core move together.
+        ctx.save();
+        const breathe = reducedMotion.matches ? 0 : Math.sin(beat / 430);
+        ctx.translate(
+            warm && !reducedMotion.matches ? Math.sin(beat / 26) * 1.3 : 0,
+            breathe * 1.7,
+        );
+        ctx.scale(1 + breathe * 0.008, 1 - breathe * 0.006);
+        // Crown: one grand faceted spire per remaining plate.
+        const crown = [
+            { x: 0, y: -78, top: -152, dx: 7, w: 19 },
+            { x: -46, y: -70, top: -122, dx: -14, w: 16 },
+            { x: 44, y: -71, top: -126, dx: 15, w: 16 },
+            { x: -74, y: -52, top: -94, dx: -16, w: 14 },
+            { x: 72, y: -52, top: -97, dx: 17, w: 14 },
+        ];
+        for (const { x, y, top, dx, w } of crown.slice(0, plates)) {
+            glow(x + dx, top + 26, 34, crystalLit, 0.35 + pulse * 0.2);
+            ctx.lineWidth = 4;
+            angular(
+                [
+                    [x - w, y + 6],
+                    [x - w * 0.82, top + 24],
+                    [x + dx, top],
+                    [x + w * 0.9, top + 22],
+                    [x + w, y + 8],
+                    [x, y + 15],
+                ],
+                grad(top, y + 12, [
+                    [0, crystalLit],
+                    [0.55, crystal],
+                    [1, crystalDeep],
+                ]),
+            );
+            angular(
+                [
+                    [x - w * 0.82, top + 24],
+                    [x + dx, top],
+                    [x + dx * 0.25, y + 10],
+                    [x - w * 0.55, y + 4],
+                ],
+                low ? '#e8a7ba' : '#c9a6ec',
+                null,
+            );
+            angular(
+                [
+                    [x + dx, top],
+                    [x + w * 0.9, top + 22],
+                    [x + w, y + 8],
+                    [x + dx * 0.25, y + 10],
+                ],
+                crystalDeep,
+                null,
+            );
+            ctx.globalAlpha = 0.75;
+            line(
+                ctx,
+                [
+                    { x: x + dx, y: top + 8 },
+                    { x: x + dx * 0.4, y: (top + y) / 2 },
+                    { x, y: y + 6 },
+                ],
+                '#ffffff',
+                2.4,
+            );
+            ctx.globalAlpha = 1;
+            sparkle(x + dx, top + 4, 5, crystalPale);
+            // Rocky collar where the spire erupts from the shell.
+            ctx.lineWidth = 3;
+            angular(
+                [
+                    [x - w - 5, y + 12],
+                    [x - w * 0.5, y - 2],
+                    [x + w * 0.4, y - 3],
+                    [x + w + 5, y + 13],
+                    [x, y + 19],
+                ],
+                '#4a3a63',
+            );
         }
+        // Main shell with a lit dome and deep belly.
         ctx.lineWidth = 5;
         angular(
             [
-                [-67, -39],
-                [-50, -77],
-                [-20, -89],
-                [29, -86],
-                [57, -71],
-                [69, -44],
-                [53, -9],
-                [26, 10],
-                [-38, 6],
+                [-70, -40],
+                [-54, -78],
+                [-22, -92],
+                [30, -89],
+                [60, -73],
+                [72, -45],
+                [56, -8],
+                [28, 12],
+                [-40, 8],
+                [-62, -14],
             ],
-            '#443750',
+            grad(-92, 14, [
+                [0, '#7d649e'],
+                [0.45, '#55436f'],
+                [1, '#332747'],
+            ]),
         );
         angular(
             [
-                [-51, -64],
-                [-25, -83],
-                [27, -78],
-                [61, -52],
-                [29, -39],
-                [-30, -36],
+                [-54, -78],
+                [-22, -92],
+                [30, -89],
+                [60, -73],
+                [34, -52],
+                [-30, -50],
+                [-52, -62],
             ],
-            '#79668e',
+            grad(-92, -48, [
+                [0, '#a68ac4'],
+                [1, '#77609c'],
+            ]),
+            null,
+        );
+        // Side cheek plates and belly shade.
+        angular(
+            [
+                [-68, -42],
+                [-34, -48],
+                [-32, -6],
+                [-56, -12],
+            ],
+            '#4c3a66',
+            null,
         );
         angular(
             [
-                [-58, -46],
-                [-31, -35],
-                [-31, -5],
-                [-52, -16],
+                [34, -50],
+                [70, -45],
+                [56, -8],
+                [32, -4],
             ],
-            '#625477',
+            '#423257',
+            null,
         );
         angular(
             [
-                [30, -41],
-                [63, -55],
-                [57, -17],
-                [31, -3],
+                [-56, -12],
+                [56, -8],
+                [28, 12],
+                [-40, 8],
             ],
-            '#5a476f',
+            '#2b203e',
+            null,
         );
+        // Plate seams with a top highlight and rivets.
         ctx.lineWidth = 3;
-        const crown = [
-            { x: 0, y: -80, top: -141, dx: 6 },
-            { x: -43, y: -72, top: -111, dx: -12 },
-            { x: 41, y: -73, top: -115, dx: 13 },
-            { x: -70, y: -56, top: -85, dx: -13 },
-            { x: 68, y: -56, top: -88, dx: 15 },
-        ];
-        for (const { x, y, top, dx } of crown.slice(0, plates)) {
-            angular(
-                [
-                    [x - 13, y],
-                    [x - 14, top + 17],
-                    [x + dx, top],
-                    [x + 17, top + 15],
-                    [x + 15, y + 3],
-                    [x, y + 12],
-                ],
-                color,
+        for (const seam of [
+            [
+                [-52, -62],
+                [-30, -50],
+                [34, -52],
+                [58, -64],
+            ],
+            [
+                [-34, -48],
+                [-32, -6],
+            ],
+            [
+                [34, -50],
+                [32, -4],
+            ],
+            [
+                [-56, -12],
+                [56, -8],
+            ],
+        ]) {
+            line(
+                ctx,
+                seam.map(([x, y]) => ({ x, y })),
+                '#2e2342',
+                3.4,
             );
-            angular(
-                [
-                    [x - 14, top + 17],
-                    [x + dx, top],
-                    [x + 5, y + 3],
-                    [x - 13, y],
-                ],
-                '#e0b1e7',
-                null,
-            );
-            angular(
-                [
-                    [x + dx, top],
-                    [x + 17, top + 15],
-                    [x + 15, y + 3],
-                    [x + 5, y + 3],
-                ],
-                '#ae7dba',
-                null,
+            line(
+                ctx,
+                seam.map(([x, y]) => ({ x, y: y - 2.4 })),
+                '#9a7fb8',
+                1.6,
             );
         }
+        for (const [x, y] of [
+            [-44, -57],
+            [-14, -52],
+            [16, -53],
+            [46, -58],
+            [-33, -28],
+            [33, -28],
+            [-40, -11],
+            [40, -10],
+        ])
+            ellipse(ctx, x, y, 2.6, 2.6, crystalLit, '#2e2342');
+        // Glowing mineral veins crawling from the core across the shell.
+        for (const vein of [
+            [
+                [-14, -24],
+                [-34, -34],
+                [-48, -30],
+                [-60, -40],
+            ],
+            [
+                [14, -24],
+                [36, -36],
+                [50, -31],
+                [62, -42],
+            ],
+            [
+                [-8, -12],
+                [-24, -2],
+                [-42, 2],
+            ],
+            [
+                [9, -12],
+                [26, -1],
+                [44, 3],
+            ],
+            [
+                [0, -46],
+                [-6, -60],
+                [2, -74],
+            ],
+        ]) {
+            ctx.globalAlpha = 0.3 + pulse * 0.35 + (warm ? 0.3 : 0);
+            line(
+                ctx,
+                vein.map(([x, y]) => ({ x, y })),
+                warm ? '#ffb08a' : crystalLit,
+                4.6,
+            );
+            ctx.globalAlpha = 0.85;
+            line(
+                ctx,
+                vein.map(([x, y]) => ({ x, y })),
+                warm ? '#ffe0c2' : crystalPale,
+                1.8,
+            );
+            ctx.globalAlpha = 1;
+        }
+        // Shoulder pauldrons with crystal shards.
+        for (const side of [-1, 1]) {
+            ctx.save();
+            ctx.scale(side, 1);
+            ctx.lineWidth = 4;
+            angular(
+                [
+                    [44, -58],
+                    [74, -66],
+                    [88, -44],
+                    [76, -20],
+                    [50, -24],
+                    [40, -42],
+                ],
+                grad(-66, -20, [
+                    [0, '#8d74ad'],
+                    [1, '#45335e'],
+                ]),
+            );
+            angular(
+                [
+                    [44, -58],
+                    [74, -66],
+                    [66, -44],
+                    [46, -40],
+                ],
+                '#b79ad4',
+                null,
+            );
+            angular(
+                [
+                    [62, -62],
+                    [74, -80],
+                    [84, -60],
+                    [72, -50],
+                ],
+                crystal,
+            );
+            angular(
+                [
+                    [62, -62],
+                    [74, -80],
+                    [72, -50],
+                ],
+                crystalLit,
+                null,
+            );
+            ellipse(ctx, 60, -36, 3, 3, crystalLit, '#2e2342');
+            ctx.restore();
+        }
+        // Face plate: heavy brow, glowing eyes, fanged mouth.
         ctx.lineWidth = 4;
         angular(
             [
-                [-45, -48],
-                [-28, -63],
-                [0, -59],
-                [27, -64],
-                [45, -50],
-                [33, -21],
-                [19, -10],
-                [-20, -9],
-                [-37, -23],
+                [-47, -50],
+                [-29, -66],
+                [0, -61],
+                [28, -66],
+                [47, -51],
+                [35, -19],
+                [19, -7],
+                [-20, -6],
+                [-38, -21],
             ],
-            exposed ? '#275450' : '#353044',
+            grad(-66, -6, [
+                [0, exposed ? '#2f5f58' : '#403550'],
+                [1, exposed ? '#1d3d3a' : '#2a2138'],
+            ]),
         );
+        angular(
+            [
+                [-47, -50],
+                [-29, -66],
+                [0, -61],
+                [28, -66],
+                [47, -51],
+                [38, -44],
+                [0, -51],
+                [-38, -44],
+            ],
+            '#5d4a7a',
+            null,
+        );
+        const eyeColor = warm ? '#ff8a76' : core;
         for (const side of [-1, 1]) {
-            const x = side * 23;
+            const x = side * 28;
+            glow(x, -42, 20, eyeColor, warm ? 0.75 : 0.5);
+            ctx.lineWidth = 3;
             angular(
                 [
-                    [x - 10, -48],
-                    [x + 8, -52],
-                    [x + 9, -41],
-                    [x - 5, -35],
+                    [x - 12, -47],
+                    [x + 10, -51],
+                    [x + 11, -38],
+                    [x - 6, -32],
+                    [x - 12, -39],
                 ],
-                warm ? '#ff847a' : core,
-                null,
+                eyeColor,
+                '#241b33',
+            );
+            ellipse(ctx, x, -41, 3.4, 5, '#33203a');
+            ellipse(ctx, x - 2, -44, 1.6, 1.6, '#ffffff');
+            // Angled brow shadow makes the stare read at mobile size.
+            line(
+                ctx,
+                [
+                    { x: x - side * 13, y: -52 },
+                    { x: x + side * 11, y: -45 },
+                ],
+                '#241b33',
+                5,
             );
         }
-        if (exposed) {
-            ctx.globalAlpha = 0.24;
-            ellipse(ctx, 0, -28, 28, 23, core);
-            ctx.globalAlpha = 1;
-        }
-        ctx.lineWidth = exposed ? 3 : 2;
+        // Core socket: metal ring, crystal diamond, pulsing heart.
+        glow(0, -24, exposed ? 58 : 40, exposed ? '#8ff5d8' : crystalLit, exposed ? 0.8 : 0.45);
+        ctx.lineWidth = 4;
         angular(
             [
-                [0, -49],
-                [16, -30],
-                [0, -11],
-                [-16, -30],
+                [0, -50],
+                [19, -38],
+                [23, -20],
+                [12, -4],
+                [-12, -4],
+                [-23, -20],
+                [-19, -38],
             ],
-            exposed ? core : '#60415e',
-            color,
+            '#241b33',
+            crystal,
+        );
+        const heart = 1 + pulse * 0.14;
+        ctx.save();
+        ctx.translate(0, -25);
+        ctx.scale(heart, heart);
+        ctx.lineWidth = 3;
+        angular(
+            [
+                [0, -20],
+                [14, -2],
+                [0, 18],
+                [-14, -2],
+            ],
+            grad(-20, 18, [
+                [0, exposed ? '#ecfff4' : '#ffe9bd'],
+                [0.55, core],
+                [1, exposed ? '#3ec9a7' : '#d98a4b'],
+            ]),
+            '#241b33',
         );
         angular(
             [
-                [0, -42],
-                [7, -30],
                 [0, -20],
-                [-6, -30],
+                [14, -2],
+                [0, 4],
             ],
-            exposed ? '#ecfff4' : core,
+            '#ffffff',
+            null,
+        );
+        angular(
+            [
+                [0, -11],
+                [6, -2],
+                [0, 9],
+                [-6, -2],
+            ],
+            exposed ? '#ffffff' : '#fff6db',
             null,
         );
         ctx.restore();
+        sparkle(13, -40, 6, '#ffffff');
+        // Small fangs under the core.
+        ctx.lineWidth = 2.5;
+        for (const side of [-1, 1])
+            angular(
+                [
+                    [side * 13 - 4, -3],
+                    [side * 13 + 4, -3],
+                    [side * 13, 6],
+                ],
+                '#f6ecd8',
+            );
+        ctx.restore();
+        ctx.restore();
+        label(
+            ctx,
+            exposed ? '대광맥 · 약점 노출!' : '대광맥',
+            point.x + recoil.x,
+            point.y + recoil.y - 166 * s,
+            Math.max(15, 20 * s),
+            exposed ? '#a9ffe4' : '#e9d5ff',
+        );
     }
     function drawLodeCreatureFeet(point, ore, radius, time) {
         if (ore.id === 'stone' || radius < 16) return;
