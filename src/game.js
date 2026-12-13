@@ -503,7 +503,7 @@ export function createGameSession({
         const prompt = nearPrimed
             ? dashReady
                 ? touchScreen.matches
-                    ? '금이 갔어요! 오른쪽 대시 버튼으로 밀어붙여 연쇄 파쇄!'
+                    ? '금이 갔어요! 대시 버튼으로 밀어붙여 연쇄 파쇄!'
                     : '금이 갔어요! Space·클릭 대시로 밀어붙여 연쇄 파쇄!'
                 : '대시 충전 중… 스틱으로 밀어붙여도 깨져요'
             : null;
@@ -516,7 +516,7 @@ export function createGameSession({
                 (state.level > 0
                     ? ''
                     : touchScreen.matches
-                      ? '돌 쪽으로 이동하면 자동 채굴 · 오른쪽 버튼 대시로 파쇄'
+                      ? '돌 쪽으로 이동하면 자동 채굴 · 대시 버튼으로 파쇄'
                       : '돌 쪽으로 이동하면 자동 채굴 · Space·클릭 대시로 파쇄'),
         );
         const { center, expedition } = state;

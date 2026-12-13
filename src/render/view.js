@@ -1021,9 +1021,11 @@ export function createMineView(canvas, touchControls) {
         const turned = w < 500 && h > w;
         const worldW = turned ? board.height * tilt : board.width;
         const worldH = turned ? board.width : board.height * tilt;
-        const top = w < 540 ? 130 : 82;
+        // Reserves track the compact HUD: phones stack tool + guide rows,
+        // wide screens keep the guide on one row beside the tool card.
+        const top = w < 540 ? 112 : w < 980 ? 84 : 58;
         const controls = touchControls?.getBoundingClientRect();
-        const bottom = controls?.height && h > w ? b.bottom - controls.top + 8 : w < 540 ? 164 : 90;
+        const bottom = controls?.height && h > w ? b.bottom - controls.top + 8 : w < 540 ? 118 : 62;
         const availableH = Math.max(160, h - top - bottom);
         const scale = Math.max(0.2, Math.min((w - 24) / worldW, availableH / worldH, 1.35));
         viewport = { w, h, dpr, turned, worldW, worldH, top, availableH, scale };
@@ -3131,14 +3133,22 @@ export function createMineView(canvas, touchControls) {
             x: piece.x + v.x * cos - v.y * sin,
             y: piece.y + v.x * sin + v.y * cos,
         });
-        const points = piece.shape.map(transform);
-        const cutEdge = longestEdge(piece.shape);
+        // 윤곽 점을 솎아 면을 크게: 점이 많으면 구겨진 호일처럼 보인다
+        const outline =
+            piece.shape.length > 7
+                ? Array.from(
+                      { length: 7 },
+                      (_, i) => piece.shape[Math.floor((i * piece.shape.length) / 7)],
+                  )
+                : piece.shape;
+        const points = outline.map(transform);
+        const cutEdge = longestEdge(outline);
         const R = Math.max(4, piece.radius);
         const air = piece.z;
         // 공중에서 구르는 느낌: 꼭대기가 각도에 따라 기울어짐
         const tumble = {
-            x: Math.cos(piece.angle * 1.7) * R * 0.16,
-            y: Math.sin(piece.angle * 1.3) * R * 0.16,
+            x: Math.cos(piece.angle * 1.7) * R * 0.08,
+            y: Math.sin(piece.angle * 1.3) * R * 0.08,
         };
         ctx.save();
         if (!piece.collectible)
@@ -3168,12 +3178,12 @@ export function createMineView(canvas, touchControls) {
             points,
             baseZ: air,
             rimZ: air + 3,
-            H: Math.max(5, Math.min(17, R * 0.55)),
-            k: 0.42,
+            H: Math.max(5, Math.min(15, R * 0.46)),
+            k: 0.56,
             capShift: tumble,
             palette: pal,
             shadowAlpha: Math.max(0.25, 1 - air / 70),
-            outline: 1.5,
+            outline: 1.9,
             isCut: (i) => i === cutEdge,
             details: piece.collectible
                 ? ({ P, zAt, c }) => {
@@ -3187,10 +3197,12 @@ export function createMineView(canvas, touchControls) {
                           R > 14 ? 2 : 1,
                           pal,
                       );
-                      fractureDetail(piece, state, pal, (p) => {
-                          const w = transform(p);
-                          return P(w, zAt(w) + 1);
-                      });
+                      // 작은 덩어리는 균열선까지 그리면 호일처럼 지저분해진다
+                      if (R >= 19)
+                          fractureDetail(piece, state, pal, (p) => {
+                              const w = transform(p);
+                              return P(w, zAt(w) + 1);
+                          });
                   }
                 : undefined,
         });
@@ -3425,6 +3437,15 @@ export function createMineView(canvas, touchControls) {
                 ? Math.sin((Math.PI * (swingAge - 37)) / 123)
                 : 0;
         const load = swingAge < 0 ? Math.sin(Math.PI * windup) : 0;
+        // Secondary motion: stride sway drives the carried pickaxe, backpack
+        // and coat hem with a slight lag so walking reads as weight, not a
+        // sliding sprite. Reduced motion keeps the pose still.
+        const sway = dead || reducedMotion.matches ? 0 : Math.sin(stride) * walk;
+        const carryBob = dead || reducedMotion.matches ? 0 : Math.abs(Math.cos(stride)) * walk;
+        const dashLean =
+            dashing && !dead && !reducedMotion.matches
+                ? screenDirection({ x: player.dashDirX ?? 0, y: player.dashDirY ?? 0 }).x * side
+                : 0;
         const hurt = !dead && time - (player.hurtAt ?? -Infinity) < 220;
         const kickTime =
             time -
@@ -3452,7 +3473,22 @@ export function createMineView(canvas, touchControls) {
             }
             ctx.globalAlpha = 1 - fade;
         }
-        ellipse(ctx, x - side * fall * 13, y + 3, 24 + fall * 10, 7, '#31483e65');
+        ellipse(ctx, x - side * fall * 13, y + 3, 26 + fall * 10, 7.5, '#31483e73');
+        if (isLocal && !dead) {
+            // Warm ground pool from the helmet lamp: keeps the local miner
+            // findable at mobile scale among same-sized stones.
+            const pulse = reducedMotion.matches ? 0.5 : 0.5 + Math.sin(appearanceTime / 460) * 0.5;
+            ctx.globalAlpha = (1 - fade) * (0.1 + pulse * 0.05 + (dashing ? 0.06 : 0));
+            ellipse(ctx, x + facing.x * 14, y + 2 + facing.y * 6, 34, 11, '#ffe9a8');
+            ctx.globalAlpha = 1 - fade;
+        }
+        if (!dead && walk > 0.35 && !reducedMotion.matches) {
+            // Scuff dust kicked by the trailing boot at stride extremes.
+            const scuff = Math.max(0, Math.abs(step) - 0.55) * walk;
+            if (scuff > 0.05)
+                puff(x - side * Math.sign(step || 1) * 12, y + 3, 3.5 + scuff * 4, scuff * 0.4);
+            ctx.globalAlpha = 1 - fade;
+        }
         if (dead && !reducedMotion.matches && deathAge > 180 && deathAge < 410) {
             const dust = (deathAge - 180) / 230;
             puff(x - side * (20 + dust * 14), y + 3 - dust * 5, 4 + dust * 5, (1 - dust) * 0.38);
@@ -3465,26 +3501,58 @@ export function createMineView(canvas, touchControls) {
         ctx.save();
         if (!dead && hitstopBlink(time, player)) ctx.filter = hitstopBlinkFilter;
         ctx.translate(x + kick.x - side * 5 * fall, y + kick.y + 2 * fall);
-        ctx.scale(side, 1);
-        ctx.rotate(kick.x * side * 0.018 - fall * 1.48);
+        // Slightly larger than before so the miner (and the swing) stays
+        // readable on a phone board full of same-sized stones.
+        ctx.scale(side * 1.07, 1.07);
+        ctx.rotate(kick.x * side * 0.018 - fall * 1.48 + dashLean * 0.16);
         ctx.lineWidth = 2;
         for (const [foot, cycle] of [
             [-9, step],
             [10, -step],
         ]) {
-            const lift = Math.max(0, cycle) * 3;
-            ellipse(ctx, foot + cycle * 4, -2 - lift, 7.4, 4.7, boot, ink);
-            ellipse(ctx, foot + 2 + cycle * 4, -4 - lift, 3.5, 1.1, '#a37a46');
+            const lift = Math.max(0, cycle) * 3.4;
+            const bootX = foot + cycle * 5;
+            // Trouser leg from under the coat hem to the boot; the coat,
+            // drawn next, covers the hip joint.
+            line(
+                ctx,
+                [
+                    { x: foot * 0.72, y: -11 },
+                    { x: (foot * 0.72 + bootX) / 2 + cycle * 1.5, y: -7 - lift * 0.5 },
+                    { x: bootX, y: -3.5 - lift },
+                ],
+                ink,
+                8.5,
+            );
+            line(
+                ctx,
+                [
+                    { x: foot * 0.72, y: -11 },
+                    { x: (foot * 0.72 + bootX) / 2 + cycle * 1.5, y: -7 - lift * 0.5 },
+                    { x: bootX, y: -3.5 - lift },
+                ],
+                isLocal ? '#5b7186' : '#77606a',
+                5.4,
+            );
+            ellipse(ctx, bootX, -2 - lift, 7.4, 4.7, boot, ink);
+            ellipse(ctx, bootX + 2, -4 - lift, 3.5, 1.1, '#a37a46');
         }
 
         ctx.translate(
-            7 * brace - 5 * load,
-            -Math.abs(step) * 2 + breathing + 5 * brace - 3 * bounce,
+            7 * brace - 5 * load + dashLean * 3,
+            -Math.abs(step) * 2 + breathing + 5 * brace - 3 * bounce - carryBob * 0.8,
         );
-        ctx.rotate(0.31 * brace - 0.17 * load - 0.19 * bounce + step * 0.045);
-        ctx.scale(1 + 0.08 * follow, 1 - 0.09 * follow);
+        ctx.rotate(0.31 * brace - 0.17 * load - 0.19 * bounce + step * 0.045 + dashLean * 0.1);
+        ctx.scale(
+            1 + 0.08 * follow + Math.abs(dashLean) * 0.05,
+            1 - 0.09 * follow - Math.abs(dashLean) * 0.04,
+        );
+        // Backpack rides a beat behind the stride.
+        ctx.save();
+        ctx.translate(-sway * 1.2, Math.sin(stride - 1.1) * 1.5 * walk - brace * 1.5);
         minerPart('backpack', '#427063', '#34473c');
         minerPart('packFlap', '#77926b', '#34473c', 1.5);
+        ctx.restore();
         line(
             ctx,
             [
@@ -3495,7 +3563,33 @@ export function createMineView(canvas, touchControls) {
             1.4,
         );
         ellipse(ctx, -19, -24, 2, 2.1, '#f0b85c', ink);
+        // Far arm: swings against the stride while walking, and reaches for
+        // the handle during a swing so the hit reads as two-handed.
+        const gripping = !dead && swingState && swingAge > -160 && swingAge < 170;
+        const farHand = gripping
+            ? { x: 10 + brace * 8 - load * 7, y: -7 - load * 9 - bounce * 11 }
+            : { x: -16 + step * 4.5 - dashLean * 6, y: -9 + carryBob * 1.6 };
+        const farArm = [
+            { x: -9, y: -20 },
+            { x: (farHand.x - 9) / 2 - 3, y: farHand.y + 4 },
+            farHand,
+        ];
+        line(ctx, farArm, ink, 10.5);
+        line(ctx, farArm, isLocal ? '#33505f' : '#66484e', 6);
+        if (!gripping) ellipse(ctx, farHand.x, farHand.y, 4.2, 3.6, '#e7be88', ink);
         minerPart('coat', isLocal ? '#3c5766' : '#76565a', ink);
+        // Coat hem flap trailing the stride / dash.
+        polygon(
+            ctx,
+            [
+                { x: -15, y: -7 },
+                { x: 12, y: -7 },
+                { x: 9 - sway * 3 - dashLean * 9, y: -1.5 + carryBob },
+                { x: -12 - sway * 3 - dashLean * 9, y: -1.5 + carryBob },
+            ],
+            isLocal ? '#46697c' : '#866166',
+            ink,
+        );
         minerPart('bib', isLocal ? '#496e85' : '#9a7170', '#293b4c', 1.2);
         for (const strap of [-9, 8]) {
             line(
@@ -3519,7 +3613,12 @@ export function createMineView(canvas, touchControls) {
             1.1,
         );
         minerPart('face', '#edb38c', ink);
-        ellipse(ctx, 11, -27, 3.8, 1.9, '#e88372');
+        // Gaze follows the facing direction instead of staring at the camera
+        // while mining sideways.
+        const lookX = dead ? 0 : facing.x * side * 2.4;
+        const lookY = dead ? 0 : facing.y * 1.3;
+        ellipse(ctx, 11 + lookX, -27 + lookY, 3.8, 1.9, '#e88372');
+        ellipse(ctx, -11 + lookX, -27 + lookY, 3.2, 1.6, '#e88372');
 
         const blink = appearanceTime % 2450 > 2340;
         if (dead) {
@@ -3538,25 +3637,27 @@ export function createMineView(canvas, touchControls) {
                 line(
                     ctx,
                     [
-                        { x: eye - 2.5, y: -31 },
-                        { x: eye, y: -32.4 },
-                        { x: eye + 2.5, y: -31 },
+                        { x: eye - 2.5 + lookX, y: -31 + lookY },
+                        { x: eye + lookX, y: -32.4 + lookY },
+                        { x: eye + 2.5 + lookX, y: -31 + lookY },
                     ],
                     ink,
                     1.8,
                 );
         } else {
-            ellipse(ctx, -4, -31.5, 1.9, 2.7, ink);
-            ellipse(ctx, 7, -31.5, 1.9, 2.7, ink);
+            ellipse(ctx, -4 + lookX, -31.5 + lookY, 1.9, 2.7, ink);
+            ellipse(ctx, 7 + lookX, -31.5 + lookY, 1.9, 2.7, ink);
+            ellipse(ctx, -3.4 + lookX, -32.4 + lookY, 0.7, 0.9, '#fffdf0');
+            ellipse(ctx, 7.6 + lookX, -32.4 + lookY, 0.7, 0.9, '#fffdf0');
         }
-        if (hurt) ellipse(ctx, 2, -25.5, 2.1, 2.5, '#784139');
+        if (hurt) ellipse(ctx, 2 + lookX, -25.5 + lookY, 2.1, 2.5, '#784139');
         else
             line(
                 ctx,
                 [
-                    { x: 0, y: -25 },
-                    { x: 2, y: -24.3 },
-                    { x: 4, y: -25.1 },
+                    { x: 0 + lookX, y: -25 + lookY },
+                    { x: 2 + lookX, y: -24.3 + lookY },
+                    { x: 4 + lookX, y: -25.1 + lookY },
                 ],
                 '#714337',
                 1.35,
@@ -3576,6 +3677,30 @@ export function createMineView(canvas, touchControls) {
                 '#ea927d',
                 ink,
             );
+        if (!dead && Math.abs(facing.x) > 0.25) {
+            // Soft lamp cone toward the facing side; length follows how
+            // sideways the miner actually faces.
+            const reach = 30 + Math.abs(facing.x) * 26 + (dashing ? 12 : 0);
+            const beam = ctx.createLinearGradient(12, -45, 12 + reach, -45);
+            beam.addColorStop(0, '#ffedb02e');
+            beam.addColorStop(1, '#ffedb000');
+            ctx.globalAlpha = 1 - fade;
+            polygon(
+                ctx,
+                [
+                    { x: 12, y: -45 },
+                    { x: 12 + reach, y: -45 - 15 + facing.y * 16 },
+                    { x: 12 + reach, y: -45 + 19 + facing.y * 16 },
+                ],
+                beam,
+            );
+            ctx.globalAlpha = 1 - fade;
+        }
+        // Helmet tilts with the swing load and stride.
+        ctx.save();
+        ctx.translate(0, -40);
+        ctx.rotate(-0.07 * load + 0.09 * brace + sway * 0.035 + dashLean * 0.05);
+        ctx.translate(0, 40);
         minerPart('shell', localMiner ? '#efb63d' : '#68bcb2', ink, 2.55);
         line(
             ctx,
@@ -3602,20 +3727,38 @@ export function createMineView(canvas, touchControls) {
         ellipse(ctx, 10, -45, 7.8, 7.2, '#635744', ink);
         ellipse(ctx, 10, -45, 4.8, 4.5, lamp, '#c09548');
         ellipse(ctx, 8.5, -46.5, 1.7, 1.4, '#fffdf0');
+        ctx.restore();
 
         ctx.save();
-        const hand = { x: 16 + brace * 8 - load * 7, y: -14 - load * 9 - bounce * 11 };
+        // Carried on the shoulder while idle/walking (head up beside the
+        // helmet, butt across the belly) instead of dangling like a cane.
+        // Blend into and out of the swing pose so neither transition snaps.
+        const direction = Math.atan2(facing.x * side, -facing.y);
+        const carryAngle =
+            0.6 +
+            (reducedMotion.matches ? 0 : Math.sin(stride - 0.7) * 0.09 * walk) +
+            breathing * 0.02 -
+            dashLean * 0.35;
+        const swingAngle =
+            direction - load * 1.85 + (landed ? 0.07 * brace - 1.05 * bounce : recovery * 0.44);
+        let swingBlend = 0;
+        if (!dead && swingState) {
+            const enter = swingAge < 0 ? Math.min(1, windup / 0.3) : 1;
+            const exit = swingAge >= 0 ? Math.max(0, 1 - Math.max(0, swingAge - 110) / 170) : 1;
+            const raw = Math.min(enter, exit);
+            swingBlend = raw * raw * (3 - 2 * raw);
+        }
+        const angle = carryAngle + (swingAngle - carryAngle) * swingBlend;
+        const swingHand = { x: 16 + brace * 8 - load * 7, y: -14 - load * 9 - bounce * 11 };
+        const carryHand = { x: 15 + sway * 1.5, y: -17 - carryBob * 1.8 + breathing * 0.6 };
+        const hand = {
+            x: carryHand.x + (swingHand.x - carryHand.x) * swingBlend,
+            y: carryHand.y + (swingHand.y - carryHand.y) * swingBlend,
+        };
         const arm = [{ x: 7, y: -17 }, { x: 14, y: hand.y + 5 }, hand];
         line(ctx, arm, ink, 12);
-        line(ctx, arm, '#7397a0', 7);
+        line(ctx, arm, isLocal ? '#7397a0' : '#a07a72', 7);
         ctx.translate(hand.x, hand.y);
-        const direction = Math.atan2(facing.x * side, -facing.y);
-        const angle =
-            !dead && swingState
-                ? direction -
-                  load * 1.85 +
-                  (landed ? 0.07 * brace - 1.05 * bounce : recovery * 0.44)
-                : 1.08;
         if (swingAge >= -10 && swingAge <= 70) {
             ctx.save();
             const sweep = Math.max(0, 1 - Math.max(0, swingAge) / 70);
@@ -3635,6 +3778,29 @@ export function createMineView(canvas, touchControls) {
             ctx.strokeStyle = ore;
             ctx.stroke();
             ctx.restore();
+        }
+        if (!dead && swingState && swingAge > -90 && swingAge < 115 && !reducedMotion.matches) {
+            // Ghost heads trailing the arc sell the swing speed between the
+            // windup and contact poses.
+            const speed = Math.max(load, bounce, recovery * 0.7);
+            for (let i = 1; i <= 3; i++) {
+                ctx.save();
+                ctx.globalAlpha = (1 - fade) * speed * (0.34 - i * 0.09);
+                ctx.rotate(angle + i * 0.17);
+                ctx.scale(1 + level * 0.05, 1 + level * 0.05);
+                line(
+                    ctx,
+                    [
+                        { x: 0, y: 10 },
+                        { x: 0, y: -32 },
+                    ],
+                    '#b88350',
+                    3.4,
+                );
+                minerPart('pickHead', ore, null);
+                ctx.restore();
+            }
+            ctx.globalAlpha = 1 - fade;
         }
         ctx.rotate(angle);
         ctx.scale(1 + level * 0.05, 1 + level * 0.05);
@@ -3667,8 +3833,31 @@ export function createMineView(canvas, touchControls) {
             '#fff0bca0',
             1.6,
         );
+        // Darker underside + eye band so the head reads as a forged tool,
+        // not a flat crescent, at phone scale.
+        line(
+            ctx,
+            [
+                { x: -16, y: -23 },
+                { x: -6, y: -27 },
+                { x: 6, y: -27 },
+                { x: 14, y: -22 },
+            ],
+            '#3d323055',
+            2.2,
+        );
+        ellipse(ctx, 0, -29, 3.4, 2.6, '#635744', ink);
+        line(
+            ctx,
+            [
+                { x: -2, y: 9 },
+                { x: 2, y: 9 },
+            ],
+            '#8a5a34',
+            2,
+        );
         ellipse(ctx, 0, 0, 5.1, 4, '#e7be88', ink);
-        if (follow > 0.29) ellipse(ctx, -0.2, 8, 3.8, 3.1, '#e7be88', ink);
+        if (follow > 0.29 || swingBlend > 0.55) ellipse(ctx, -0.2, 8, 3.8, 3.1, '#e7be88', ink);
         ctx.restore();
         ctx.restore();
         ctx.restore();
@@ -3676,13 +3865,13 @@ export function createMineView(canvas, touchControls) {
         if (dead) return;
         const nameChars = [...String(name)];
         const displayName = nameChars.length > 12 ? nameChars.slice(0, 11).join('') + '…' : name;
-        label(ctx, displayName, x, y - 69 - labelLift, 16, localMiner ? '#fff6db' : '#b9f0e7');
-        if (emote) emoteBubble(x, y - 104 - labelLift, emote);
+        label(ctx, displayName, x, y - 73 - labelLift, 16, localMiner ? '#fff6db' : '#b9f0e7');
+        if (emote) emoteBubble(x, y - 108 - labelLift, emote);
         if (Number.isFinite(player.maxHp)) {
             const width = 48;
             const slot = width / player.maxHp;
             ctx.fillStyle = '#342c32';
-            ctx.fillRect(x - width / 2 - 3, y - 94 - labelLift, width + 4, 12);
+            ctx.fillRect(x - width / 2 - 3, y - 98 - labelLift, width + 4, 12);
             for (let i = 0; i < player.maxHp; i++) {
                 ctx.fillStyle =
                     i < player.hp
@@ -3692,17 +3881,18 @@ export function createMineView(canvas, touchControls) {
                               ? '#9fe084'
                               : '#82d8c8'
                         : '#73505b';
-                ctx.fillRect(x - width / 2 + slot * i, y - 91 - labelLift, slot - 2, 6);
+                ctx.fillRect(x - width / 2 + slot * i, y - 95 - labelLift, slot - 2, 6);
             }
         }
     }
-    // 흙먼지 한 뭉치(부드러운 원 몇 개)
-    function puff(x, y, r, alpha) {
+    // 흙먼지 한 뭉치(부드러운 원 몇 개). tint는 부서진 돌 색이라 먼지가
+    // 잔디 위에서도, 돌 위에서도 배경과 분리돼 읽힌다.
+    function puff(x, y, r, alpha, tint = '#c9b183') {
         if (alpha <= 0) return;
         ctx.globalAlpha = alpha;
-        ellipse(ctx, x, y, r, r * 0.62, '#e4d8bd');
-        ellipse(ctx, x - r * 0.35, y - r * 0.12, r * 0.6, r * 0.42, '#f1e8d2');
-        ellipse(ctx, x + r * 0.3, y + r * 0.1, r * 0.55, r * 0.36, '#cbbd9f');
+        ellipse(ctx, x, y, r, r * 0.62, mix(tint, '#e8dcc0', 0.35));
+        ellipse(ctx, x - r * 0.35, y - r * 0.14, r * 0.62, r * 0.44, mix(tint, '#fff6e0', 0.55));
+        ellipse(ctx, x + r * 0.32, y + r * 0.12, r * 0.56, r * 0.37, mix(tint, '#8a744e', 0.3));
         ctx.globalAlpha = 1;
     }
     function impactBurst(mark, age, palette) {
@@ -3718,7 +3908,7 @@ export function createMineView(canvas, touchControls) {
         const warm = mark.kind === 'hurt';
         const bright = blocked ? '#d7eef0' : warm ? '#ffb88f' : '#fffbe8';
         const glow = blocked ? '#80aab5' : warm ? '#e16949' : '#e7a751';
-        const duration = detached ? 140 : 95;
+        const duration = detached ? 175 : 125;
         const flash = Math.max(0, 1 - age / duration);
         if (flash > 0) {
             const span = (7 + strength * (detached ? 19 : 13)) * (1.2 - flash * 0.34);
@@ -3743,6 +3933,30 @@ export function createMineView(canvas, touchControls) {
                 [point(0.76, 0), point(0, 0.31), point(-0.44, -0.03), point(0, -0.27)],
                 bright,
             );
+            // 접점 글로우 + 돌 표면을 타고 번지는 짧은 균열선
+            ctx.globalAlpha = flash * 0.4;
+            ellipse(ctx, contact.x, contact.y, span * 0.85, span * 0.6, bright);
+            ctx.globalAlpha = flash * 0.85;
+            const crackRnd = seeded(hashPoint(mark.x, mark.y) ^ 0x9e37);
+            for (let i = 0; i < 5; i++) {
+                const a = Math.atan2(dy, dx) + (crackRnd() - 0.5) * 2.4;
+                const len = span * (0.7 + crackRnd() * 0.9);
+                const mid = {
+                    x: contact.x + Math.cos(a) * len * 0.55,
+                    y: contact.y + Math.sin(a) * len * 0.55 + (crackRnd() - 0.5) * 5,
+                };
+                line(
+                    ctx,
+                    [
+                        contact,
+                        mid,
+                        { x: contact.x + Math.cos(a) * len, y: contact.y + Math.sin(a) * len },
+                    ],
+                    bright,
+                    1.8,
+                );
+            }
+            ctx.globalAlpha = 1;
         }
         if ((mark.kind === 'cut' || mark.kind === 'finisher') && age < 275) {
             const t = Math.max(0, age / 275);
@@ -3810,38 +4024,63 @@ export function createMineView(canvas, touchControls) {
             }
             ctx.restore();
         }
-        const dustAge = age / 350;
+        const dustAge = age / 470;
         if (!blocked && dustAge < 1) {
-            const spread = (9 + (detached ? 40 : 24) * dustAge) * strength;
-            const alpha = (1 - dustAge) ** 2 * 0.42 * strength;
-            for (const side of [-1, 0, 1]) {
+            const spread = (10 + (detached ? 52 : 32) * dustAge) * strength;
+            const alpha = (1 - dustAge) ** 1.6 * 0.58 * strength;
+            // 바닥을 타고 퍼지는 먼지 띠(무게감)
+            ctx.globalAlpha = (1 - dustAge) ** 2 * 0.3 * strength;
+            ellipse(
+                ctx,
+                ground.x + dx * spread * 0.4,
+                ground.y + dy * spread * 0.4 + 3,
+                spread * 1.05,
+                spread * 0.42,
+                mix(palette.mid, '#e8dcc0', 0.4),
+            );
+            ctx.globalAlpha = 1;
+            for (const side of [-1, -0.5, 0, 0.5, 1]) {
                 puff(
-                    contact.x + spread * (dx * 0.63 - dy * side * 0.55),
-                    contact.y + spread * (dy * 0.63 + dx * side * 0.55) - dustAge * 9,
-                    (3 + dustAge * (detached ? 11 : 6)) * strength,
+                    contact.x + spread * (dx * 0.63 - dy * side * 0.62),
+                    contact.y + spread * (dy * 0.63 + dx * side * 0.62) - dustAge * 11,
+                    (4 + dustAge * (detached ? 17 : 11)) * strength * (1 - Math.abs(side) * 0.25),
                     alpha,
+                    palette.mid,
                 );
             }
         }
         const rnd = seeded(hashPoint(mark.x, mark.y) ^ mark.at);
         const count = blocked
-            ? 7
-            : Math.round((detached ? 12 : 7) + strength * 5 + (mark.amount ?? 0) * 1.6);
+            ? 9
+            : Math.round((detached ? 16 : 10) + strength * 6 + (mark.amount ?? 0) * 1.6);
         for (let i = 0; i < count; i++) {
             const spark = blocked || i % 3 === 0;
-            const forward = (12 + rnd() * (detached ? 58 : 42)) * strength;
-            const side = (rnd() - 0.5) * (30 + strength * 24);
-            const lift = 24 + rnd() * 42;
-            const life = spark ? 130 + rnd() * 60 : 270 + rnd() * 115;
+            const forward = (14 + rnd() * (detached ? 66 : 48)) * strength;
+            const side = (rnd() - 0.5) * (36 + strength * 28);
+            const lift = 28 + rnd() * 52;
+            const life = spark ? 150 + rnd() * 70 : 330 + rnd() * 170;
+            const size = (2.4 + rnd() * 3) * (0.75 + strength * 0.4);
+            const spin = (rnd() - 0.5) * 9;
+            const phase = rnd() * TAU;
             const u = age / life;
             if (u >= 1) continue;
             const vx = dx * forward - dy * side;
             const vy = dy * forward + dx * side;
             const step = 1 - (1 - u) ** 1.55;
             const x = ground.x + vx * step;
-            const y = ground.y + vy * step - Math.max(0, height + lift * u - 82 * u * u);
-            ctx.globalAlpha = 1 - u ** 2;
+            const z = Math.max(0, height + lift * u - 96 * u * u);
+            const y = ground.y + vy * step - z;
             if (spark) {
+                ctx.globalAlpha = 1 - u ** 2;
+                line(
+                    ctx,
+                    [
+                        { x: x - vx * 0.19, y: y - vy * 0.19 + 4 },
+                        { x, y },
+                    ],
+                    glow,
+                    2.6 + strength,
+                );
                 line(
                     ctx,
                     [
@@ -3849,19 +4088,37 @@ export function createMineView(canvas, touchControls) {
                         { x, y },
                     ],
                     bright,
-                    1.4 + strength * 0.5,
+                    1.5 + strength * 0.6,
                 );
+                ellipse(ctx, x, y, 2, 2, bright);
                 continue;
             }
-            const size = 1.5 + strength;
+            // 공중 파편의 바닥 그림자: 높이와 착지 지점이 읽힌다
+            if (z > 3) {
+                ctx.globalAlpha = 0.28 * (1 - u) * Math.min(1, 26 / z);
+                ellipse(ctx, x, ground.y + vy * step + 3, size * 1.05, size * 0.42, '#3a4632');
+            }
+            ctx.globalAlpha = Math.min(1, (1 - u) * 2.4);
+            const a = phase + spin * u;
+            const pt = (ang, r) => ({ x: x + Math.cos(ang) * r, y: y + Math.sin(ang) * r * 0.82 });
+            const body = [
+                pt(a, size),
+                pt(a + 1.9, size * 0.78),
+                pt(a + 3.6, size * 0.95),
+                pt(a + 5.2, size * 0.66),
+            ];
+            ctx.lineWidth = 1.1;
             polygon(
                 ctx,
-                [
-                    { x: x - size, y: y + size * 0.55 },
-                    { x: x + vx * 0.035, y: y - size },
-                    { x: x + size, y: y + size * 0.4 },
-                ],
-                i % 2 ? palette.cutDeep : palette.grain,
+                body,
+                i % 4 === 1 ? palette.vein : i % 2 ? palette.shade : palette.mid,
+                palette.line,
+            );
+            // 윗면 하이라이트(구르는 동안 빛 받는 면)
+            polygon(
+                ctx,
+                [body[0], body[1], { x, y: y - size * 0.18 }],
+                i % 4 === 1 ? palette.veinLight : palette.lit,
             );
         }
         ctx.globalAlpha = 1;
@@ -4122,18 +4379,36 @@ export function createMineView(canvas, touchControls) {
                 u = Math.min(1, age / 260);
             const x = a.x + (b.x - a.x) * u,
                 y = a.y + (b.y - a.y) * u - Math.sin(u * Math.PI) * 34;
+            for (let k = 1; k <= 3; k++) {
+                const w = Math.max(0, u - k * 0.09);
+                const tx = a.x + (b.x - a.x) * w;
+                const ty = a.y + (b.y - a.y) * w - Math.sin(w * Math.PI) * 34;
+                ctx.globalAlpha = Math.max(0, 1 - t) * (0.55 - k * 0.14);
+                ellipse(ctx, tx, ty, 3.4 - k * 0.7, 3.4 - k * 0.7, color.light);
+            }
+            ctx.globalAlpha = Math.max(0, 1 - t);
+            ctx.lineWidth = 1.4;
             polygon(
                 ctx,
                 [
-                    { x: x - 6, y: y + 2 },
-                    { x: x - 2, y: y - 5 },
-                    { x: x + 6, y: y - 2 },
-                    { x: x + 3, y: y + 4 },
+                    { x: x - 8, y: y + 3 },
+                    { x: x - 3, y: y - 7 },
+                    { x: x + 8, y: y - 3 },
+                    { x: x + 4, y: y + 6 },
                 ],
                 pal.mid,
                 pal.line,
             );
-            ellipse(ctx, x, y - 1, 2, 2, color.light);
+            polygon(
+                ctx,
+                [
+                    { x: x - 3, y: y - 7 },
+                    { x: x + 8, y: y - 3 },
+                    { x, y },
+                ],
+                pal.lit,
+            );
+            ellipse(ctx, x, y - 2, 2.6, 2.6, color.light);
             if (u > 0.3)
                 label(
                     ctx,
@@ -4326,15 +4601,35 @@ export function createMineView(canvas, touchControls) {
         const p = project(l);
         ctx.save();
         const spread = l.size * (0.7 + t * 0.9);
+        const pal = STONE[l.ore] ?? STONE.plain;
         for (const side of [-1, -0.4, 0.4, 1])
             puff(
                 p.x + side * spread,
-                p.y + 2 - t * 5,
-                3 + l.size * 0.22 * (0.6 + t),
-                0.5 * (1 - t) ** 1.3,
+                p.y + 2 - t * 6,
+                4 + l.size * 0.3 * (0.6 + t),
+                0.68 * (1 - t) ** 1.3,
+                pal.mid,
             );
-        ctx.globalAlpha = 0.35 * (1 - t);
-        ellipse(ctx, p.x, p.y + 3, spread * 1.1, spread * 0.38, null, '#5d5340');
+        // 튀어 오르는 잔돌 몇 개
+        const bounce = Math.sin(Math.min(1, t * 1.6) * Math.PI);
+        ctx.globalAlpha = 0.9 * (1 - t);
+        for (const side of [-0.8, -0.25, 0.35, 0.85]) {
+            const bx = p.x + side * spread * 1.25;
+            const by = p.y + 2 - bounce * (7 + Math.abs(side) * 9);
+            polygon(
+                ctx,
+                [
+                    { x: bx - 2.6, y: by + 1.6 },
+                    { x: bx, y: by - 2.8 },
+                    { x: bx + 2.8, y: by + 1.4 },
+                ],
+                pal.shade,
+                pal.line,
+            );
+        }
+        ctx.globalAlpha = 0.42 * (1 - t);
+        ctx.lineWidth = 2;
+        ellipse(ctx, p.x, p.y + 3, spread * 1.15, spread * 0.4, null, '#5d5340');
         ctx.restore();
     }
     function isVisible(p, padding) {

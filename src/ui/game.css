@@ -64,9 +64,9 @@ button:disabled {
     display: none;
 }
 .stick-control {
+    position: relative;
     display: grid;
     justify-items: center;
-    gap: 4px;
     color: #fff5d8;
     font-size: 12px;
     font-weight: 850;
@@ -105,6 +105,15 @@ button:disabled {
 }
 #dash-button .stick-knob {
     background: #f0c581;
+    font-size: 27px;
+    font-weight: 950;
+}
+.stick-control > span {
+    position: absolute;
+    top: calc(100% + 3px);
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: nowrap;
 }
 #dash-button {
     padding: 0;
@@ -137,12 +146,12 @@ button:disabled {
 }
 @media (pointer: coarse) {
     .fracture {
-        --stick-size: clamp(76px, 23vw, 110px);
+        --stick-size: clamp(72px, 21vw, 96px);
     }
     .touch-sticks {
         position: absolute;
-        inset: auto max(20px, env(safe-area-inset-right)) calc(var(--safe-bottom) + 82px)
-            max(20px, env(safe-area-inset-left));
+        inset: auto max(16px, env(safe-area-inset-right)) calc(var(--safe-bottom) + 46px)
+            max(16px, env(safe-area-inset-left));
         display: flex;
         justify-content: space-between;
         pointer-events: none;
@@ -150,10 +159,14 @@ button:disabled {
 }
 @media (pointer: coarse) and (orientation: landscape) {
     .fracture {
-        --stick-size: clamp(68px, 18vh, 92px);
+        --stick-size: clamp(64px, 17vh, 88px);
     }
     .touch-sticks {
-        bottom: calc(var(--safe-bottom) + 8px);
+        bottom: calc(var(--safe-bottom) + 6px);
+    }
+    .stick-control > span {
+        top: auto;
+        bottom: calc(100% + 2px);
     }
 }
 /* ───── 위: 곡갱이 · 상태 한 줄 · 다시 ───── */
@@ -196,6 +209,7 @@ button:disabled {
 }
 #tool {
     font-size: 15px;
+    line-height: 1.25;
     font-weight: 900;
     white-space: nowrap;
     border-bottom: 3px solid var(--tool-color, #b9875f);
@@ -205,19 +219,31 @@ button:disabled {
     gap: 4px;
 }
 .field-guide {
-    display: grid;
-    justify-items: center;
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
     justify-self: center;
     gap: 5px;
     min-width: 0;
     pointer-events: none;
+}
+.field-guide .combo {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 50%;
+    z-index: 5;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    box-shadow: var(--shadow);
 }
 .mining-steps {
     display: flex;
     align-items: center;
     gap: 2px;
     margin: 0;
-    padding: 4px;
+    padding: 3px;
     border: 2px solid var(--panel-edge);
     border-radius: 11px;
     background: var(--panel);
@@ -229,7 +255,8 @@ button:disabled {
     font-weight: 850;
 }
 .mining-steps li {
-    padding: 4px 8px;
+    padding: 3px 8px;
+    line-height: 1.3;
     border-radius: 6px;
 }
 .fracture:not([data-mining-step]) [data-phase='strike'],
@@ -246,14 +273,14 @@ button:disabled {
 .fracture .status {
     max-width: 440px;
     margin: 0;
-    padding: 7px 14px;
+    padding: 6px 12px;
     border: 1px solid var(--panel-rule);
     border-radius: 9px;
     background: #26382fe8;
     color: #fff8e1;
     font-size: 13px;
     font-weight: 800;
-    line-height: 1.35;
+    line-height: 1.3;
     text-align: center;
     pointer-events: none;
 }
@@ -290,7 +317,9 @@ button:disabled {
     top: calc(var(--safe-top) + 50px);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    width: 132px;
+    width: max-content;
+    min-width: 132px;
+    max-width: 184px;
     gap: 6px;
     padding: 6px;
     border: 2px solid var(--panel-edge);
@@ -311,6 +340,7 @@ button:disabled {
 }
 #connection-status {
     display: flex;
+    white-space: nowrap;
     align-items: center;
     gap: 5px;
     padding-inline-start: 3px;
@@ -425,7 +455,7 @@ button:disabled {
 }
 @media (max-width: 640px) and (orientation: portrait) {
     #expedition-boss:not([hidden]) {
-        top: calc(var(--safe-top) + 172px);
+        top: calc(var(--safe-top) + 102px);
         left: var(--side);
         transform: none;
         width: min(178px, calc(50% - var(--side)));
@@ -457,7 +487,6 @@ button:disabled {
 }
 @media (max-width: 640px) {
     #online-panel {
-        width: 112px;
         font-size: 11px;
     }
 }
@@ -469,7 +498,7 @@ button:disabled {
 }
 @media (max-width: 640px) and (orientation: portrait) {
     #online-panel {
-        top: calc(var(--safe-top) + 172px);
+        top: calc(var(--safe-top) + 102px);
     }
 }
 
@@ -479,12 +508,14 @@ button:disabled {
     left: 50%;
     bottom: var(--safe-bottom);
     transform: translateX(-50%);
-    display: grid;
-    justify-items: center;
-    gap: 5px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px 8px;
     width: max-content;
     max-width: calc(100% - 2 * var(--side));
-    padding: 8px 10px;
+    padding: 6px 10px;
     border: 2px solid var(--panel-edge);
     border-radius: 11px;
     background: var(--panel);
@@ -493,6 +524,7 @@ button:disabled {
 }
 #next-tool {
     font-size: 13px;
+    white-space: nowrap;
     line-height: 1.1;
     color: var(--gold);
 }
@@ -505,12 +537,11 @@ button:disabled {
 }
 #ingredients li:not([hidden]) {
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: auto auto auto;
     align-items: center;
     justify-items: center;
-    gap: 1px 3px;
-    min-width: clamp(47px, 14vw, 71px);
-    padding: 4px 5px;
+    gap: 1px 4px;
+    padding: 4px 7px;
     border: 1px solid #997846;
     border-radius: 6px;
     background:
@@ -523,7 +554,6 @@ button:disabled {
     font-weight: 750;
 }
 #ingredients b {
-    grid-column: 1 / -1;
     font-size: 15px;
     font-variant-numeric: tabular-nums;
 }
@@ -544,11 +574,25 @@ button:disabled {
     .field-guide {
         grid-column: 1 / -1;
         grid-row: 2;
-        display: flex;
-        flex-wrap: wrap;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
         align-items: center;
-        justify-content: center;
-        gap: 4px;
+        justify-self: stretch;
+        gap: 4px 6px;
+    }
+    /* Only the active phase shows on phones; the label itself is the progress. */
+    .fracture:not([data-mining-step]) .mining-steps li:not([data-phase='strike']),
+    .fracture[data-mining-step='strike'] .mining-steps li:not([data-phase='strike']),
+    .fracture[data-mining-step='ram'] .mining-steps li:not([data-phase='ram']),
+    .fracture[data-mining-step='gather'] .mining-steps li:not([data-phase='gather']) {
+        display: none;
+    }
+    .field-guide .objective {
+        grid-column: 1 / -1;
+        justify-self: center;
+    }
+    .fracture .status:empty {
+        display: none;
     }
     .mining-steps {
         font-size: 11px;
@@ -559,11 +603,11 @@ button:disabled {
     }
     .fracture .status {
         font-size: 12px;
-        padding: 5px 10px;
+        padding: 5px 8px;
     }
     .objective {
         font-size: 11px;
-        padding: 2px 8px;
+        padding: 1px 8px;
     }
     .tool-card {
         justify-self: start;
@@ -571,9 +615,12 @@ button:disabled {
         gap: 6px;
     }
     .tool-icon {
-        width: 27px;
-        height: 26px;
-        font-size: 16px;
+        width: 30px;
+        height: 30px;
+        font-size: 17px;
+    }
+    .tool-info {
+        gap: 1px;
     }
     #tool {
         font-size: 13px;
@@ -586,21 +633,32 @@ button:disabled {
         display: none;
     }
     .hud-actions button {
-        width: 34px;
-        height: 34px;
+        width: 36px;
+        height: 36px;
         font-size: 15px;
     }
     .bag {
-        padding: 5px 7px;
-        gap: 3px;
+        padding: 5px 8px;
+        gap: 3px 6px;
     }
     #next-tool {
         font-size: 12px;
     }
     #ingredients li:not([hidden]) {
-        min-width: clamp(42px, 12vw, 56px);
-        padding: 3px 4px 6px;
+        padding: 3px 6px 6px;
         font-size: 10px;
+    }
+    #online-panel {
+        min-width: 0;
+        max-width: 140px;
+        padding: 4px 6px;
+        font-size: 10.5px;
+    }
+    #emote-toggle {
+        width: 38px;
+        height: 38px;
+        background: #2947378c;
+        font-size: 18px;
     }
     #ingredients b {
         font-size: 13px;
@@ -630,6 +688,7 @@ button:disabled {
 /* ───── 이름·목표·이모트·토스트 ───── */
 .tool-meta {
     display: flex;
+    line-height: 1.3;
     gap: 8px;
     align-items: baseline;
     color: var(--sub);
@@ -648,7 +707,8 @@ button:disabled {
 }
 .objective {
     margin: 0;
-    padding: 3px 10px;
+    padding: 2px 10px;
+    line-height: 1.3;
     border-radius: 999px;
     background: #fff8e2d9;
     color: #5c4a26;
@@ -790,12 +850,12 @@ button:disabled {
 @media (max-height: 460px) {
     #emote-toggle {
         top: auto;
-        bottom: calc(var(--safe-bottom) + 84px);
+        bottom: calc(var(--safe-bottom) + 124px);
         transform: none;
     }
     #emote-bar {
         top: auto;
-        bottom: calc(var(--safe-bottom) + 84px);
+        bottom: calc(var(--safe-bottom) + 124px);
         transform: none;
         grid-auto-flow: column;
     }
@@ -820,5 +880,14 @@ button:disabled {
     }
     #expedition-meter::before {
         transition: none;
+    }
+}
+
+@media (max-width: 380px) {
+    .fracture .status {
+        font-size: 11.5px;
+    }
+    .objective {
+        font-size: 10.5px;
     }
 }
