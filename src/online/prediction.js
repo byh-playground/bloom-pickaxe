@@ -8,10 +8,10 @@ import {
 } from '../world/world.js';
 
 // Local movement prediction on the world's own convex geometry
-// (src/world/physics.js) — the same swept casts the authoritative server
-// runs, so no Rapier/WASM load is needed on the client. Unacknowledged
-// inputs replay from the last authoritative pose; the display pose is
-// speed-capped and correction-blended so reconciliation never snaps.
+// (src/world/physics.js) — the same swept casts the deterministic world
+// runs, so no Rapier/WASM load is needed on the client. Held inputs replay
+// from the last confirmed pose; the display pose is speed-capped and
+// correction-blended so reconciliation never snaps.
 
 const maxLeadMs = 120;
 const playerRadius = 13;
@@ -35,7 +35,7 @@ export function createMovementPrediction(serverTickRate = tickRate) {
     let correction = null;
     let hurtAt = -Infinity;
     let displayed = null;
-    let authoritative = null;
+    let confirmed = null;
 
     function updateColliders(state) {
         const active = new Set();
@@ -139,7 +139,7 @@ export function createMovementPrediction(serverTickRate = tickRate) {
                 bounds = null;
                 return;
             }
-            const nextAuthority = {
+            const nextConfirmed = {
                 x: state.player.x,
                 y: state.player.y,
                 spawnRevision: state.player.spawnRevision,
@@ -147,15 +147,13 @@ export function createMovementPrediction(serverTickRate = tickRate) {
             const stopped = state.time < (state.player.hitstopUntil ?? 0);
             if (stopped) displayed = null;
             if (
-                authoritative &&
-                (nextAuthority.spawnRevision !== authoritative.spawnRevision ||
-                    Math.hypot(
-                        nextAuthority.x - authoritative.x,
-                        nextAuthority.y - authoritative.y,
-                    ) > respawnDistance)
+                confirmed &&
+                (nextConfirmed.spawnRevision !== confirmed.spawnRevision ||
+                    Math.hypot(nextConfirmed.x - confirmed.x, nextConfirmed.y - confirmed.y) >
+                        respawnDistance)
             )
                 displayed = null;
-            authoritative = nextAuthority;
+            confirmed = nextConfirmed;
             let first = 0;
             while (pending[first]?.seq <= ack) acknowledged = pending[first++];
             pending = pending.slice(first);

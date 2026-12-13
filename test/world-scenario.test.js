@@ -36,6 +36,29 @@ test('온라인 월드: 두 광부가 같은 채널에서 서로 보인다', () 
     world.dispose();
 });
 
+test('결정론: 같은 시드와 인풋이면 해시가 일치하고 체크포인트 복원 후에도 이어진다', () => {
+    const inputs = (tick) =>
+        new Map([
+            ['a', { x: Math.sin(tick / 40), y: Math.cos(tick / 55), attack: tick % 37 === 0 }],
+            ['b', { x: Math.cos(tick / 31), y: Math.sin(tick / 47), attack: tick % 41 === 0 }],
+        ]);
+    const original = createMineWorld(777, { online: true });
+    original.join('a');
+    original.join('b');
+    for (let tick = 0; tick < 900; tick++) original.tick(inputs(tick));
+    const checkpoint = JSON.stringify(original.serialize());
+    const restored = createMineWorld(777, { online: true });
+    restored.restore(JSON.parse(checkpoint));
+    assert.equal(restored.stateHash(), original.stateHash());
+    for (let tick = 900; tick < 2400; tick++) {
+        original.tick(inputs(tick));
+        restored.tick(inputs(tick));
+    }
+    assert.equal(restored.stateHash(), original.stateHash());
+    original.dispose();
+    restored.dispose();
+});
+
 test('기하: 벽에 막히고 비스듬히 밀면 미끄러진다', () => {
     const physics = createMinePhysics();
     const wall = {

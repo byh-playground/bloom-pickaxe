@@ -4,8 +4,8 @@
 // swept casts of a moving convex shape (miner circle, rock polygon) against
 // static convex shapes, plus closest-point queries, so a small SAT
 // implementation keeps the same contract without a WASM dependency. That is
-// what lets the authoritative server run the identical world in a
-// Cloudflare Durable Object and in Node.
+// what lets every client replica run the identical world from the same
+// sealed inputs, in the browser and in Node tests alike.
 
 const skin = 0.65;
 const cellSize = 128;
@@ -224,7 +224,15 @@ export function createMinePhysics(indexed = false) {
             )
                 continue;
             const hit = castPolygon(mover, shapePoints(other, shape.reach), delta);
-            if (!hit || (closest && hit.time >= closest.time)) continue;
+            if (!hit) continue;
+            if (closest) {
+                // Canonical tie-break: bucket iteration order depends on
+                // insertion history, which a checkpoint restore cannot
+                // reproduce, so equal-time contacts resolve by actor key.
+                const key = (candidate) => String(candidate.uid ?? candidate.id ?? '');
+                if (hit.time > closest.time + 1e-12) continue;
+                if (hit.time >= closest.time - 1e-12 && key(other) >= key(closest.actor)) continue;
+            }
             if (delta.x * hit.nx + delta.y * hit.ny >= -0.0001 && hit.time > 0) continue;
             const contact = {
                 x: actor.x + delta.x * hit.time,

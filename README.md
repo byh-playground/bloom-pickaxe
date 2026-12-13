@@ -8,7 +8,7 @@
 
 - **#CrackAndRam · 금 내기와 연쇄 파쇄:** 곡괭이로 돌에 금을 낸 뒤 밀어붙이면 금을 따라 갈라지며 주변 광물까지 연쇄로 무너집니다.
 - **#GearUp · 곡괭이 강화:** 돌 → 구리 → 철 → 금 → 다이아. 재료는 파쇄한 조각을 주워 모읍니다. 상위 광물은 그 등급 곡괭이부터 캘 수 있습니다.
-- **#SharedMine · 공유 채굴터:** 온라인에서는 채널당 최대 24명이 같은 월드에서 채굴하고, 파쇄 순위를 겨룹니다. 끊겨도 30초 안에 돌아오면 자리를 이어받습니다.
+- **#SharedMine · 공유 채굴터:** 온라인에서는 채널당 최대 24명이 같은 월드에서 채굴하고, 파쇄 순위를 겨룹니다. 서버는 월드를 돌리지 않고 인풋만 중계하며, 모든 클라이언트가 같은 결정론 월드를 각자 시뮬레이션합니다(GameKit 리전 틱 중계). 끊겨도 30초 안에 돌아오면 자리를 이어받습니다.
 - **#GoldExpedition · 대광맥 원정:** 금 곡괭이를 갖추면 대광맥 보스의 갑판을 벗기고 핵을 깨는 원정이 열립니다.
 
 ## 조작
@@ -29,10 +29,10 @@ npm run serve:multiplayer   # 정적 클라이언트 + 온라인 서버를 함�
 
 ## 구조
 
-- `src/world/` — 월드 시뮬레이션(규칙·스폰·원정·기하). 서버와 오프라인 클라이언트가 공유합니다.
+- `src/world/` — 결정론 월드 시뮬레이션(규칙·스폰·원정·기하·체크포인트 직렬화). 온라인 복제본과 오프라인 클라이언트가 공유합니다.
 - `src/render/` — Canvas 렌더러. `src/ui/` — 메뉴·HUD·터치 조작. `src/online/` — 온라인 클라이언트와 공유 네트워크 설정.
 - `src/vendor/gamekit/` — BLOOM GameKit 배포물(수동 수정 금지, `gamekit.lock.json`으로 고정).
-- `server/` — 권위 서버 코어, 로컬 서버, Cloudflare Worker(Durable Object).
+- `server/` — 인풋 릴레이 룸 코어, 로컬 서버, Cloudflare Worker(Durable Object). 월드 시뮬레이션은 없습니다.
 - `docs/PRD.md` — 기획·규칙·온라인 계약 원본. `docs/multiplayer-deployment.md` — 배포 절차.
 
 [기획 및 검수 기준](docs/PRD.md) · [BLOOM GameKit](https://github.com/byh-playground/bloom-gamekit) · [BLOOM Reference](https://github.com/byh-playground/bloom-reference)

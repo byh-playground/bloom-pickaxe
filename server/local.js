@@ -48,7 +48,8 @@ export async function startLocalMine({
     const admissions = new WeakMap();
     const wss = new WebSocketServer({
         noServer: true,
-        maxPayload: MINE_CHANNELS.maxFrameBytes,
+        // Checkpoint donations are the largest frames on the wire.
+        maxPayload: MINE_CHANNELS.snapshotBytes * 2,
     });
     let available = true;
 

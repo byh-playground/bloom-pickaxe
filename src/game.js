@@ -15,9 +15,10 @@ import { DEFAULT_EMOTES } from './vendor/gamekit/emotes.js';
 // module owns input, the render loop, HUD refresh, and session teardown so
 // returning to the menu never leaks listeners or sockets.
 //
-// Offline runs the identical world the server runs (createMineWorld with
-// online:false) at the fixed 30 TPS tick; online sends inputs only and
-// renders authoritative snapshots through interpolation + prediction.
+// Offline runs the identical world (createMineWorld with online:false) at
+// the fixed 30 TPS tick; online runs the same deterministic world as a
+// replica of the channel, driven by sealed input batches from the relay,
+// and renders confirmed ticks through interpolation + prediction.
 export function createGameSession({
     mode,
     seed,

@@ -1,51 +1,14 @@
+import { createRegionInputClient } from '../vendor/gamekit/region-sync.js';
 import { classifyChannelClose } from '../vendor/gamekit/transport.js';
+import { encodeAttackInput, encodeHeldInput } from './input-codec.js';
 import { MINE_TICK_RATE } from './network-settings.js';
+import { createMineReplica } from './replica.js';
 import { createMovementPrediction } from './prediction.js';
 
-// Snapshot playback: interpolate between authoritative snapshots on a
+// Snapshot playback: interpolate between confirmed world states on a
 // jitter-absorbing clock, extrapolating briefly when packets stall. Used
 // for online state and for the offline world alike so both render through
 // the same smoothing path.
-
-const sameShape = (a, b) =>
-    a === b ||
-    (a?.length === b?.length && a?.every((point, i) => point.x === b[i].x && point.y === b[i].y));
-
-function makeActors() {
-    let entries = new Map();
-    return {
-        update(rawRecords, keyFor, geometryField) {
-            const next = new Map();
-            for (const raw of rawRecords) {
-                const id = keyFor(raw);
-                const old = entries.get(id);
-                const record = old?.record ?? {};
-                if (geometryField && !Array.isArray(raw[geometryField])) {
-                    if (
-                        !Array.isArray(record[geometryField]) ||
-                        (geometryField === 'polygon' &&
-                            raw.geometryRevision !== record.geometryRevision)
-                    )
-                        throw new Error('Missing actor geometry');
-                }
-                const geometry =
-                    geometryField &&
-                    (raw[geometryField] === undefined ||
-                    sameShape(record[geometryField], raw[geometryField])
-                        ? record[geometryField]
-                        : raw[geometryField]);
-                Object.assign(record, raw);
-                if (geometry) record[geometryField] = geometry;
-                next.set(id, { record });
-            }
-            entries = next;
-            return Array.from(entries.values(), ({ record }) => record);
-        },
-        get(id) {
-            return entries.get(id)?.record;
-        },
-    };
-}
 
 const playbackDelayMs = 100;
 const maximumSnapshots = 12;
@@ -231,29 +194,42 @@ export function createPlayback(delayMs = playbackDelayMs, metrics) {
 }
 
 // ---------------------------------------------------------------------------
-// Online client for the authoritative mine relay.
+// Online client for the deterministic input relay.
 //
 // Wire contract (docs/PRD.md, server/room-core.js):
 //   -> { type: 'hello', protocol, version, guest, resume?: { channel, ticket } }
 //   <- { type: 'welcome', protocol, version, playerId, channel, ticket, tickRate }
-//   <- { type: 'state', ackSeq, state }        (15 Hz snapshots)
-//   -> { type: 'input', seq, x, y, attack }
-//   -> { type: 'emote', id }   <- { type: 'emote', playerId, id }
-//   -> { type: 'leave' }       (intentional exit; seat returns immediately)
-// Close codes follow GameKit CHANNEL_JOIN_CLOSE_CODES: 4409 version
-// mismatch, 4410 invalid session, 1013 retry later (full / backpressure).
+//   <- { type: 'start', group, seed, tick, admissions, events, roster,
+//          snapshot, sequenceBase, activation }   (checkpoint or fresh world)
+//   <-> binary region-sync frames (input submissions up, sealed batches down)
+//   <- { type: 'membership', event }   join/offline/online/leave at a tick
+//   <- { type: 'checkpoint-request', id }
+//   -> { type: 'checkpoint', id, tick, snapshot }  (donated world state)
+//   -> { type: 'hash', tick, hash }    <- { type: 'desync', tick }
+//   -> { type: 'emote', id }           <- { type: 'emote', playerId, id }
+//   -> { type: 'leave' }               (intentional exit; seat returns now)
+//
+// The server never simulates: this client runs the same deterministic
+// world as every other replica from the channel seed and the sealed input
+// batches, rendering confirmed ticks through the playback interpolation
+// above plus local movement prediction. Close codes follow GameKit
+// CHANNEL_JOIN_CLOSE_CODES: 4409 version mismatch, 4410 invalid session,
+// 1013 retry later (full / backpressure / checkpoint too old).
 //
 // Phases: idle -> connecting -> online; on an unexpected drop the client
 // reconnects with backoff (phase 'reconnecting', resume ticket replayed so
-// the same player/channel is restored inside the server grace window). An
-// invalid-session close discards the stored resume and retries exactly once
-// as a fresh join. A version mismatch never retries and never falls back to
-// offline play on its own.
+// the same player/channel is restored inside the server grace window, via
+// a fresh donated checkpoint). An invalid-session close discards the
+// stored resume and retries exactly once as a fresh join. A version
+// mismatch never retries and never falls back to offline play on its own.
+// A desync notice triggers the same resume path so the replica is rebuilt
+// from a majority checkpoint instead of drifting.
 const resumeStorageKey = 'bloom-pickaxe:resume';
-const joinTimeoutMs = 12_000;
+const joinTimeoutMs = 20_000;
 const reconnectBaseMs = 800;
 const reconnectCapMs = 12_000;
 const emoteBubbleMs = 1900;
+const maxDesyncResyncs = 3;
 
 function readResume() {
     try {
@@ -295,28 +271,33 @@ export function createOnlineClient({
     let reason = null;
     let channel = '';
     let playerId = '';
-    let tickRate = MINE_TICK_RATE;
-    let seq = 0;
     let attempt = 0;
     let wanted = false;
     let welcomed = false;
     let invalidSessionRetried = false;
+    let desyncResyncs = 0;
     let reconnectTimer = null;
     let joinTimer = null;
     let resume = readResume();
-    let state = null;
+    let session = null;
+    let input = null;
     let playback = null;
-    let players, rocks, shards, marks;
+    let state = null;
+    let sequence = 0;
+    let lastHeldBytes = null;
+    let lastHeldAt = -Infinity;
+    let heldAxes = { x: 0, y: 0 };
     let prediction = null;
     let displayedPlayer;
     let miningTransition;
     let attackPreview;
     let displayedSwing;
-    const sentInputs = new Map();
-    let previousInput = { x: 0, y: 0 };
+    let lastPushedTick = -1;
+    let pendingHash = null;
     const emoteBubbles = new Map();
+    const inputListeners = new Set();
 
-    const info = () => ({ phase, reason, channel, playerId, attempt, tickRate });
+    const info = () => ({ phase, reason, channel, playerId, attempt, tickRate: MINE_TICK_RATE });
     const notify = () => onChange(info());
 
     function setPhase(next, nextReason = null) {
@@ -365,56 +346,56 @@ export function createOnlineClient({
         return { load: (1 - (1 - rise) ** 2) * (1 - release), facing: attackPreview.facing };
     }
 
-    function receive(raw, ackSeq, bytes) {
-        const now = performance.now();
-        if (metrics) {
-            metrics.packet(now, bytes, raw.time);
-            let sent;
-            for (const [key, timestamp] of sentInputs) {
-                if (!Number.isSafeInteger(ackSeq) || key > ackSeq) break;
-                sent = timestamp;
-                sentInputs.delete(key);
-            }
-            if (sent !== undefined) metrics.record('inputAckMs', now - sent);
-        }
+    function startWorld(message) {
+        input?.close();
+        inputListeners.clear();
+        sequence = message.sequenceBase ?? 0;
+        lastHeldBytes = null;
+        lastHeldAt = -Infinity;
+        lastPushedTick = -1;
+        state = null;
+        playback = createPlayback(playbackDelayMs, metrics);
+        prediction?.dispose();
+        prediction = createMovementPrediction(MINE_TICK_RATE);
+        session?.dispose();
+        session = createMineReplica({
+            playerId,
+            onHash: (report) => {
+                pendingHash = report;
+            },
+        });
+        const replica = session.start(message);
+        const connection = socket;
+        input = createRegionInputClient({
+            replica,
+            localPlayerId: playerId,
+            observer: true,
+            transport: {
+                send(bytes) {
+                    if (socket !== connection || connection.readyState !== WebSocket.OPEN)
+                        return false;
+                    connection.send(bytes);
+                    return true;
+                },
+                subscribe(listener) {
+                    inputListeners.add(listener);
+                    return () => inputListeners.delete(listener);
+                },
+            },
+            onError: () => connection.close(1012, 'Input continuity lost'),
+        });
+    }
 
-        const [player, ...others] = players.update(
-            [{ ...raw.player, id: playerId }, ...(raw.others ?? [])],
-            ({ id }) => id,
-        );
-        const liveRocks = rocks.update(raw.rocks ?? [], ({ uid }) => uid, 'polygon');
-        const liveShards = shards.update(raw.shards ?? [], ({ id }) => id, 'shape');
-        const actorFor = (actor) => (actor?.uid ? rocks.get(actor.uid) : shards.get(actor?.id));
-        const liveMarks = new Map();
-        for (const mark of raw.marks ?? []) {
-            const key = mark.eventId ?? `${mark.kind}:${mark.at}:${mark.x}:${mark.y}`;
-            liveMarks.set(key, marks.get(key) ?? mark);
-        }
-        marks = liveMarks;
-
-        const target = actorFor(raw.target?.actor);
-        const breaking = actorFor(raw.breaking?.target);
-        state = {
-            ...raw,
-            ackSeq,
-            player,
-            others,
-            rocks: liveRocks,
-            shards: liveShards,
-            marks: [...marks.values()],
-            target: target ? { ...raw.target, actor: target } : null,
-            breaking: breaking ? { ...raw.breaking, target: breaking } : null,
-            breakingOthers: (raw.breakingOthers ?? []).flatMap((entry) => {
-                const actor = actorFor(entry.target);
-                return actor ? [{ ...entry, target: actor }] : [];
-            }),
-        };
-        if (Number.isSafeInteger(ackSeq)) {
-            prediction ??= createMovementPrediction(tickRate);
-            prediction.reconcile(state, now);
-        }
-        playback.push(state, now);
-        if (phase !== 'online') {
+    function pushSnapshot(now) {
+        if (!session) return;
+        if (session.tick - lastPushedTick < 2 && state) return;
+        const snapshot = session.snapshot();
+        if (!snapshot) return;
+        lastPushedTick = session.tick;
+        state = snapshot;
+        prediction?.reconcile({ ...snapshot, ackSeq: sequence }, now);
+        playback.push(snapshot, now);
+        if (phase !== 'online' && session.ready) {
             attempt = 0;
             setPhase('online');
         }
@@ -448,8 +429,8 @@ export function createOnlineClient({
         const wasOnline = phase === 'online';
         welcomed = false;
         attackPreview = undefined;
-        prediction?.dispose();
-        prediction = null;
+        input?.close();
+        input = null;
         if (!wanted) {
             setPhase('idle');
             return;
@@ -495,16 +476,6 @@ export function createOnlineClient({
         miningTransition = undefined;
         attackPreview = undefined;
         displayedSwing = undefined;
-        seq = 0;
-        playback = createPlayback(playbackDelayMs, metrics);
-        sentInputs.clear();
-        previousInput = { x: 0, y: 0 };
-        players = makeActors();
-        rocks = makeActors();
-        shards = makeActors();
-        marks = new Map();
-        prediction?.dispose();
-        prediction = null;
         if (phase !== 'reconnecting') setPhase('connecting', reason);
         else notify();
 
@@ -515,6 +486,7 @@ export function createOnlineClient({
             scheduleReconnect('unreachable');
             return;
         }
+        connection.binaryType = 'arraybuffer';
         socket = connection;
         joinTimer = setTimeout(() => {
             if (socket === connection && phase !== 'online') connection.close();
@@ -531,7 +503,16 @@ export function createOnlineClient({
             // The close event that follows carries the classification.
         });
         connection.addEventListener('message', ({ data }) => {
-            if (socket !== connection || typeof data !== 'string') return;
+            if (socket !== connection) return;
+            if (typeof data !== 'string') {
+                const bytes = new Uint8Array(data);
+                try {
+                    for (const listener of inputListeners) listener(bytes);
+                } catch {
+                    connection.close(1012, 'Input continuity lost');
+                }
+                return;
+            }
             let packet;
             try {
                 packet = JSON.parse(data);
@@ -539,37 +520,55 @@ export function createOnlineClient({
                 connection.close(1002);
                 return;
             }
-            if (packet.type === 'welcome') {
-                playerId = typeof packet.playerId === 'string' ? packet.playerId : '';
-                channel = typeof packet.channel === 'string' ? packet.channel : '';
-                if (Number.isInteger(packet.tickRate) && packet.tickRate > 0)
-                    tickRate = packet.tickRate;
-                if (typeof packet.ticket === 'string' && packet.ticket && channel) {
-                    resume = { channel, ticket: packet.ticket };
-                    writeResume(resume);
+            try {
+                if (packet.type === 'welcome') {
+                    playerId = typeof packet.playerId === 'string' ? packet.playerId : '';
+                    channel = typeof packet.channel === 'string' ? packet.channel : '';
+                    if (typeof packet.ticket === 'string' && packet.ticket && channel) {
+                        resume = { channel, ticket: packet.ticket };
+                        writeResume(resume);
+                    }
+                    welcomed = true;
+                    notify();
+                } else if (packet.type === 'start' && welcomed) {
+                    startWorld(packet);
+                } else if (packet.type === 'membership' && session) {
+                    session.scheduleEvent(packet.event);
+                } else if (packet.type === 'checkpoint-request' && session) {
+                    const checkpoint = session.checkpoint();
+                    if (checkpoint)
+                        connection.send(
+                            JSON.stringify({ type: 'checkpoint', id: packet.id, ...checkpoint }),
+                        );
+                } else if (packet.type === 'desync') {
+                    if (desyncResyncs >= maxDesyncResyncs) {
+                        wanted = false;
+                        setPhase('incompatible', 'desync');
+                        connection.close(1012, 'Desync');
+                        return;
+                    }
+                    desyncResyncs++;
+                    // Rebuild from a majority checkpoint through the normal
+                    // resume path; the seat and player survive.
+                    connection.close(1012, 'Desync resync');
+                } else if (packet.type === 'emote') {
+                    const from = packet.playerId;
+                    const id = packet.id;
+                    if (typeof from === 'string' && Number.isInteger(id)) {
+                        emoteBubbles.set(from, { id, shownAt: performance.now() });
+                        onEmote(from, id);
+                    }
                 }
-                welcomed = true;
-                notify();
-            } else if (packet.type === 'state' && welcomed && packet.state) {
-                try {
-                    receive(
-                        packet.state,
-                        packet.ackSeq,
-                        metrics ? new TextEncoder().encode(data).byteLength : 0,
-                    );
-                } catch {
-                    connection.close(1002);
-                }
-            } else if (packet.type === 'emote') {
-                const from = packet.playerId;
-                const id = packet.id;
-                if (typeof from === 'string' && Number.isInteger(id)) {
-                    emoteBubbles.set(from, { id, shownAt: performance.now() });
-                    onEmote(from, id);
-                }
+            } catch {
+                connection.close(1012, 'Sync error');
             }
             // Unknown frame types are ignored for forward compatibility.
         });
+    }
+
+    function submit(payload) {
+        if (!input || phase !== 'online') return false;
+        return input.submit(++sequence, payload);
     }
 
     return {
@@ -578,6 +577,7 @@ export function createOnlineClient({
             wanted = true;
             attempt = 0;
             invalidSessionRetried = false;
+            desyncResyncs = 0;
             reason = null;
             openSocket();
         },
@@ -599,8 +599,8 @@ export function createOnlineClient({
             }
             connection?.close(1000, 'Left');
             welcomed = false;
-            prediction?.dispose();
-            prediction = null;
+            input?.close();
+            input = null;
             setPhase('idle');
         },
         // Drop the socket but keep the resume ticket (page hide, menu
@@ -613,32 +613,33 @@ export function createOnlineClient({
             socket = null;
             connection?.close();
             welcomed = false;
-            prediction?.dispose();
-            prediction = null;
+            input?.close();
+            input = null;
             setPhase('idle');
         },
-        send(input) {
+        send(inputAxes) {
             if (socket?.readyState !== WebSocket.OPEN || phase !== 'online') return false;
-            socket.send(
-                JSON.stringify({
-                    type: 'input',
-                    seq: ++seq,
-                    x: input.x,
-                    y: input.y,
-                    attack: Boolean(input.attack),
-                }),
-            );
+            heldAxes = { x: inputAxes.x, y: inputAxes.y };
+            const held = encodeHeldInput(inputAxes.x, inputAxes.y);
+            // Resubmit held state periodically as well as on change: a
+            // replica that missed the original command (late join before
+            // checkpoint held transfer, dropped frame) self-heals.
             const now = performance.now();
-            if (input.attack) previewAttack(now);
-            prediction?.record(seq, input, now);
-            if (
-                metrics &&
-                (input.x !== previousInput.x || input.y !== previousInput.y || input.attack)
-            ) {
-                sentInputs.set(seq, now);
-                if (sentInputs.size > 64) sentInputs.delete(sentInputs.keys().next().value);
+            const changed =
+                !lastHeldBytes ||
+                held[0] !== lastHeldBytes[0] ||
+                held[1] !== lastHeldBytes[1] ||
+                now - lastHeldAt > 2000;
+            if (changed) {
+                if (!submit(held)) return false;
+                lastHeldBytes = held;
+                lastHeldAt = now;
             }
-            previousInput = input;
+            if (inputAxes.attack) {
+                if (!submit(encodeAttackInput())) return false;
+                previewAttack(performance.now());
+            }
+            prediction?.record(sequence, heldAxes, performance.now());
             return true;
         },
         sendEmote(id) {
@@ -650,6 +651,18 @@ export function createOnlineClient({
             emoteBubbles.set(player, { id, shownAt: performance.now() });
         },
         sample(now) {
+            if (session) {
+                try {
+                    session.advance();
+                } catch {
+                    socket?.close(1012, 'Sync error');
+                }
+                if (pendingHash && socket?.readyState === WebSocket.OPEN) {
+                    socket.send(JSON.stringify({ type: 'hash', ...pendingHash }));
+                    pendingHash = null;
+                }
+                pushSnapshot(now);
+            }
             const scene = playback?.sample(now);
             if (!scene) return null;
             displayedSwing = scene.swing;
@@ -672,7 +685,6 @@ export function createOnlineClient({
                 (swing?.rockUid ? swing.contactAt : undefined);
             let pose = scene.player;
             if (canPredict && contactAt !== undefined) {
-                // Align before contact, then use one clock for the striking player and ore.
                 miningTransition ??= {
                     at: scene.time,
                     x: (displayedPlayer?.x ?? pose.x) - pose.x,

@@ -10,7 +10,7 @@
 ## 구성
 
 - 클라이언트: GitHub Pages (`https://byh-playground.github.io/bloom-pickaxe/`). `scripts/build-pages.mjs`가 GameKit 해시·버전·Worker 주소 정합성을 검증하고 `_site/`를 만든다.
-- 서버: Cloudflare Worker `bloom-pickaxe` (`https://bloom-pickaxe.byh-playground.workers.dev`). Durable Object `PickaxeRoom`이 채널별 권위 월드를 돌리고, 디렉터리 DO가 채널 배정을 직렬화한다. `GET /health`, `GET /multiplayer`(WebSocket)를 제공한다.
+- 서버: Cloudflare Worker `bloom-pickaxe` (`https://bloom-pickaxe.byh-playground.workers.dev`). Durable Object `PickaxeRoom`이 채널별 인풋 릴레이를 돌리고(월드 시뮬레이션 없음), 디렉터리 DO가 채널 배정을 직렬화한다. `GET /health`, `GET /multiplayer`(WebSocket)를 제공한다.
 - 인증: `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`은 byh-playground 조직 Actions secrets에 한 번만 등록한다. 게임 레포로 복제하지 않는다. 조직 secrets 접근 정책에 이 레포가 포함돼 있어야 한다.
 - 전제: GitHub Pages 소스가 Actions로 설정돼 있어야 한다.
 

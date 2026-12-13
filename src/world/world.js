@@ -1,4 +1,5 @@
 import { createMinePhysics } from './physics.js';
+import { decodeStateGraph, encodeStateGraph } from './state-codec.js';
 import { createExpedition, goldSuppliesLocal } from './expedition.js';
 import {
     oreRng,
@@ -461,10 +462,14 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
     const finishers = new Map();
     const collapses = [];
     let victoryAtMs = null;
-    const shardOwners = new WeakMap();
+    // A Map, not a WeakMap: checkpoint serialisation must enumerate the
+    // live shard claims. Entries are pruned to live shards on serialise
+    // and whenever the map outgrows the shard list.
+    const shardOwners = new Map();
 
     function addPlayer(id) {
         const player = {
+            id,
             ...entry,
             faceX: -1,
             faceY: 0,
@@ -1940,7 +1945,115 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         };
     }
 
-    if (online) return { join, leave, tick, snapshot, dispose: physics.dispose };
+    // Checkpoint serialisation for the input relay: a late joiner or a
+    // reconnecting replica restores this graph, then replays the sealed
+    // journal tail. The whole closure graph is encoded with shared
+    // references preserved (state-codec.js); caches that can be rebuilt
+    // (wire geometry, ranking, player-session index, physics bodies) are
+    // excluded and reconstructed on restore. The encoding is canonical,
+    // so its JSON string also serves as the desync hash input.
+    function checkpointGraph() {
+        const liveShards = new Set(state.shards);
+        return {
+            v: 1,
+            seed,
+            simulationTick,
+            nextId,
+            eventId,
+            rngState: rng.state,
+            slams,
+            victoryAtMs,
+            neighborhood,
+            state: {
+                time: state.time,
+                rocks: state.rocks,
+                shards: state.shards,
+                marks: state.marks,
+            },
+            participants,
+            chunks,
+            activeChunks,
+            liveChunks,
+            depleted,
+            finishers,
+            collapses,
+            impactFractures,
+            shardOwners: Array.from(shardOwners).filter(([shard]) => liveShards.has(shard)),
+        };
+    }
+    function serialize() {
+        // Note: rock polygons are stored in full even though a pristine
+        // one could be rebuilt from its contour. Fracture actions, primed
+        // cracks, and split plans share polygon/point identity with the
+        // rock, and the simulation compares some of those by reference;
+        // stripping and rebuilding broke that web in testing.
+        return encodeStateGraph(checkpointGraph());
+    }
+    function stateHash() {
+        const text = JSON.stringify(serialize());
+        // FNV-1a over UTF-16 code units; identical on every JS engine,
+        // unlike the simulation's transcendental functions.
+        let hash = 0x811c9dc5;
+        for (let i = 0; i < text.length; i++) {
+            hash ^= text.charCodeAt(i);
+            hash = Math.imul(hash, 0x01000193);
+        }
+        return (hash >>> 0).toString(16).padStart(8, '0');
+    }
+    function restore(encoded) {
+        const graph = decodeStateGraph(encoded);
+        if (!graph || graph.v !== 1 || graph.seed !== seed)
+            throw new Error('Invalid mine checkpoint');
+        for (const rock of state.rocks) physics.remove(rock);
+        for (const session of participants.values())
+            if (session.player.hp > 0) physics.remove(session.player);
+        simulationTick = graph.simulationTick;
+        nextId = graph.nextId;
+        eventId = graph.eventId;
+        rng.state = graph.rngState;
+        slams = graph.slams;
+        victoryAtMs = graph.victoryAtMs;
+        neighborhood = graph.neighborhood;
+        state.time = graph.state.time;
+        state.rocks = graph.state.rocks;
+        state.shards = graph.state.shards;
+        state.marks = graph.state.marks;
+        participants.clear();
+        for (const [id, session] of graph.participants) participants.set(id, session);
+        chunks.clear();
+        for (const [key, rocks] of graph.chunks) chunks.set(key, rocks);
+        activeChunks.clear();
+        for (const key of graph.activeChunks) activeChunks.add(key);
+        liveChunks.clear();
+        for (const key of graph.liveChunks) liveChunks.add(key);
+        depleted.length = 0;
+        depleted.push(...graph.depleted);
+        finishers.clear();
+        for (const [rock, finisher] of graph.finishers) finishers.set(rock, finisher);
+        collapses.length = 0;
+        collapses.push(...graph.collapses);
+        impactFractures = graph.impactFractures;
+        shardOwners.clear();
+        for (const [shard, session] of graph.shardOwners) shardOwners.set(shard, session);
+        playerSessions.clear();
+        for (const session of participants.values()) playerSessions.set(session.player, session);
+        ranking = null;
+        for (const rock of state.rocks) physics.add(rock, rock.r * 1.1);
+        for (const session of participants.values())
+            if (session.player.hp > 0) physics.add(session.player, playerRadius);
+    }
+
+    if (online)
+        return {
+            join,
+            leave,
+            tick,
+            snapshot,
+            serialize,
+            restore,
+            stateHash,
+            dispose: physics.dispose,
+        };
 
     const soloId = 'solo';
     join(soloId);

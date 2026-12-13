@@ -200,10 +200,19 @@ export const oreSlots = [
 
 export function oreRng(seed) {
     let value = seed >>> 0;
-    return () => {
+    const random = () => {
         value = (Math.imul(value, 1664525) + 1013904223) >>> 0;
         return value / 4294967296;
     };
+    // Checkpoint restore needs the exact stream position; the sequence
+    // itself is unchanged.
+    Object.defineProperty(random, 'state', {
+        get: () => value,
+        set: (next) => {
+            value = next >>> 0;
+        },
+    });
+    return random;
 }
 
 export function oreTier(slot, random) {

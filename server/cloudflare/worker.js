@@ -52,7 +52,7 @@ const adapter = createCloudflareRelayAdapter({
 // One Durable Object class serves both roles: the single "directory"
 // instance reads each hello frame, assigns a channel (or routes a resume),
 // and proxies the socket into that channel's instance, which owns the
-// authoritative room core. Proxying is required because the resume target
+// input-relay room core. Proxying is required because the resume target
 // is only known after the first frame, and an accepted socket cannot move
 // between Durable Objects.
 export class PickaxeRoom extends adapter.Room {
