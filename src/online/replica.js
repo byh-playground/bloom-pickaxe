@@ -142,17 +142,17 @@ export function createMineReplica({ playerId, onHash = () => {}, onCorrection = 
                 heldByPlayer.set(event.playerId, { ...NEUTRAL_HELD });
             }
         }
-        const attacks = new Set();
+        const dashes = new Set();
         for (const command of commands) {
             const decoded = decodeInputCommand(command.payload);
             if (!decoded) continue;
-            if (decoded.attack) attacks.add(command.playerId);
+            if (decoded.dash) dashes.add(command.playerId);
             else heldByPlayer.set(command.playerId, { x: decoded.x, y: decoded.y });
         }
         const inputs = new Map();
         for (const [id, held] of heldByPlayer)
-            inputs.set(id, { x: held.x, y: held.y, attack: attacks.has(id) });
-        for (const id of attacks) if (!inputs.has(id)) inputs.set(id, { x: 0, y: 0, attack: true });
+            inputs.set(id, { x: held.x, y: held.y, dash: dashes.has(id) });
+        for (const id of dashes) if (!inputs.has(id)) inputs.set(id, { x: 0, y: 0, dash: true });
         world.tick(inputs);
         headTick = tick + 1;
         if (headTick % MINE_HASH_INTERVAL_TICKS === 0)

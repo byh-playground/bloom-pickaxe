@@ -44,7 +44,7 @@ for (const [directory, entries] of [
     }
 }
 mkdirSync('_site', { recursive: true });
-const publishFiles = ['index.html', 'src', 'manifest.webmanifest', 'sw.js', 'pwa'];
+const publishFiles = ['index.html', 'src', 'manifest.webmanifest', 'sw.js'];
 for (const file of publishFiles) cpSync(file, '_site/' + file, { recursive: true });
 writeFileSync('_site/.nojekyll', '');
 writeFileSync(

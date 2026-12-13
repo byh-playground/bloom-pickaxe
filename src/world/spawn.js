@@ -23,7 +23,7 @@ const passageClearings = createExpedition(worldSector, worldCenter, true).passag
     (passage) => [passage, passage.exit],
 );
 export const onlineStarter = { x: worldCenter.x + 221, y: worldSector.height * 2 + 477 };
-const starterNeighbor = { x: 53, y: 476, region: 0, guaranteed: 0, tutorial: true };
+const starterNeighbor = { x: 45, y: 476, region: 0, guaranteed: 0, tutorial: true, anchor: true };
 export const copperRavineCenter = { x: 449, y: 177 };
 export const ironRidgeCenter = { x: 455, y: 450 };
 export const onlineCopperRavineCenter = {
@@ -57,17 +57,17 @@ const ironLode = [
     { x: 591, y: 335, region: 1, guaranteed: 2, lode: 'iron', guardian: true },
 ];
 const goldLode = [
-    { ...goldLodeLocal, guaranteed: 3, yield: 14 },
-    { x: 424, y: 448, guaranteed: 3, yield: 14 },
-    { x: 546, y: 322, guaranteed: 3, guardian: true, yield: 24 },
+    { ...goldLodeLocal, guaranteed: 3, yield: 11 },
+    { x: 424, y: 448, guaranteed: 3, yield: 11 },
+    { x: 546, y: 322, guaranteed: 3, guardian: true, yield: 20 },
     { ...goldSuppliesLocal.stone, guaranteed: 0 },
     { ...goldSuppliesLocal.copper, guaranteed: 1 },
     { ...goldSuppliesLocal.iron, guaranteed: 2 },
 ].map((slot) => ({ ...slot, region: 1, lode: 'gold' }));
 const upperGoldLode = [
-    { ...upperGoldLocal, guaranteed: 3, yield: 14 },
-    { x: 293, y: 190, guaranteed: 3, yield: 14 },
-    { x: 229, y: 285, guaranteed: 3, guardian: true, yield: 22 },
+    { ...upperGoldLocal, guaranteed: 3, yield: 11 },
+    { x: 293, y: 190, guaranteed: 3, yield: 11 },
+    { x: 229, y: 285, guaranteed: 3, guardian: true, yield: 20 },
 ].map((slot) => ({ ...slot, region: 1, lode: 'gold', vein: 'dawn' }));
 const bossLocal = [
     { x: -138, y: 30 },
@@ -94,31 +94,75 @@ export function sectorSlots(seed, sx, sy) {
     const originX = sx * worldSector.width;
     const originY = sy * worldSector.height;
     const slots = [];
-    for (let i = 0; i < anchors.length; i++) {
-        const [ax, ay] = anchors[i];
-        const tutorial = sx === 50 && sy === 2 && i === 5;
-        if (i >= 3 && !tutorial && ((sectorSeed >>> (i * 3)) & 3) === 0) continue;
-        const x = originX + ax + (tutorial ? 0 : (random() - 0.5) * 65);
-        const y = originY + ay + (tutorial ? 0 : (random() - 0.5) * 65);
-        if (Math.hypot(x - worldCenter.x, y - worldCenter.y) < 160) continue;
-        if (passageClearings.some((point) => Math.hypot(x - point.x, y - point.y) < lodeClearance))
-            continue;
-        const depth = Math.max(
-            Math.abs(x - worldCenter.x) / worldCenter.x,
-            Math.abs(y - worldCenter.y) / worldCenter.y,
-        );
-        const region = depth > 0.55 ? 0 : depth > 0.22 ? 1 : 2;
-        slots.push({
-            x,
-            y,
-            region,
-            seed: Math.floor(random() * 2 ** 32),
-            guaranteed: tutorial ? 0 : undefined,
-            tutorial,
-        });
-        if (i === 6 && region === 0 && (sx + sy) % 2 === 0)
-            slots.push({ x: x - 106, y, region, seed: Math.floor(random() * 2 ** 32) });
-    }
+    // Rocks spawn in clusters of 2-3 (3 clusters, ~8 rocks per sector,
+    // the same total as the old anchor scatter) with 100-135 px centre
+    // spacing: a rammed rock rolling 110-140 px reaches its neighbour,
+    // so the chain break the game is about can actually happen. Members
+    // are anchored to their slot so the cluster geometry survives.
+    const starterSector = sx === 50 && sy === 2;
+    const rotation = sectorSeed % anchors.length;
+    const otherAnchors = [0, 1, 2, 3, 4, 6, 7];
+    const centres = starterSector
+        ? [
+              5,
+              otherAnchors[rotation % otherAnchors.length],
+              otherAnchors[(rotation + 3) % otherAnchors.length],
+          ]
+        : [rotation, (rotation + 3) % anchors.length, (rotation + 5) % anchors.length];
+    const clusterSizes = [3, 3, 2];
+    centres.forEach((anchorIndex, clusterIndex) => {
+        const [ax, ay] = anchors[anchorIndex];
+        const tutorial = starterSector && clusterIndex === 0;
+        const size = clusterSizes[clusterIndex];
+        const phase = random() * Math.PI * 2;
+        const centreX = ax + (tutorial ? 0 : (random() - 0.5) * 40);
+        const centreY = ay + (tutorial ? 0 : (random() - 0.5) * 40);
+        // The tutorial cluster is hand-placed west of the starter point
+        // (with starterNeighbor below it forms a 102-119 px triangle), so
+        // a new miner spawns facing a chainable cluster, not inside one.
+        const tutorialSpots = [
+            [155, 476],
+            [104, 368],
+        ];
+        for (let member = 0; member < (tutorial ? tutorialSpots.length : size); member++) {
+            // Triangle (side ~125) for three, a pair 124 apart for two:
+            // surface gaps stay 20-60 px even for large high-tier rocks,
+            // so a miner can always slip between cluster members.
+            const angle = phase + (member * Math.PI * 2) / size;
+            const radius = size === 2 ? 62 : 72;
+            const localX = Math.max(
+                64,
+                Math.min(worldSector.width - 64, centreX + Math.cos(angle) * radius),
+            );
+            const localY = Math.max(
+                64,
+                Math.min(worldSector.height - 64, centreY + Math.sin(angle) * radius),
+            );
+            const x = originX + (tutorial ? tutorialSpots[member][0] : localX);
+            const y = originY + (tutorial ? tutorialSpots[member][1] : localY);
+            if (Math.hypot(x - worldCenter.x, y - worldCenter.y) < 160) continue;
+            if (
+                passageClearings.some(
+                    (point) => Math.hypot(x - point.x, y - point.y) < lodeClearance,
+                )
+            )
+                continue;
+            const depth = Math.max(
+                Math.abs(x - worldCenter.x) / worldCenter.x,
+                Math.abs(y - worldCenter.y) / worldCenter.y,
+            );
+            const region = depth > 0.55 ? 0 : depth > 0.22 ? 1 : 2;
+            slots.push({
+                x,
+                y,
+                region,
+                seed: Math.floor(random() * 2 ** 32),
+                guaranteed: tutorial ? 0 : undefined,
+                tutorial,
+                anchor: true,
+            });
+        }
+    });
     const goldSector = sx === expeditionGoldSector.x && sy === expeditionGoldSector.y;
     const upperGold = sx === upperGoldSector.x && sy === upperGoldSector.y;
     const bossSector = sx === 50 && sy === 50;
@@ -166,26 +210,28 @@ export function sectorSlots(seed, sx, sy) {
     return slots;
 }
 
+// Practice board clusters mirror the online sector layout: groups of
+// 2-3 rocks 90-135 px apart (centre to centre), anchored in place.
 const practiceSlots = [
-    { x: 155, y: 476, region: 0, guaranteed: 0, tutorial: true },
+    { x: 155, y: 476, region: 0, guaranteed: 0, tutorial: true, anchor: true },
     starterNeighbor,
-    { x: 83, y: 348, region: 0 },
-    { x: 91, y: 177, region: 0 },
-    { x: 210, y: 78, region: 0 },
-    { x: 392, y: 65, region: 0, guaranteed: 1 },
-    { x: 576, y: 71, region: 0 },
-    { x: 671, y: 179, region: 0 },
-    { x: 687, y: 329, region: 0 },
-    { x: 677, y: 509, region: 0 },
-    { x: 448, y: 528, region: 0 },
-    { x: 289, y: 534, region: 0 },
-    { x: 213, y: 242, region: 1 },
-    { x: 313, y: 160, region: 1, guaranteed: 2 },
-    { x: 524, y: 161, region: 1 },
-    { x: 539, y: 434, region: 1 },
-    { x: 307, y: 374, region: 1 },
-    { x: 342, y: 246, region: 2, guaranteed: 3 },
-    { x: 563, y: 275, region: 2, guaranteed: 4 },
+    { x: 104, y: 368, region: 0, guaranteed: 0, tutorial: true, anchor: true },
+    { x: 91, y: 177, region: 0, anchor: true },
+    { x: 196, y: 140, region: 0, anchor: true },
+    { x: 120, y: 282, region: 0, anchor: true },
+    { x: 282, y: 72, region: 0, anchor: true },
+    { x: 392, y: 65, region: 0, guaranteed: 1, anchor: true },
+    { x: 502, y: 66, region: 0, anchor: true },
+    { x: 600, y: 88, region: 0, anchor: true },
+    { x: 671, y: 179, region: 0, anchor: true },
+    { x: 690, y: 285, region: 0, anchor: true },
+    { x: 700, y: 405, region: 0, anchor: true },
+    { x: 677, y: 509, region: 0, anchor: true },
+    { x: 289, y: 534, region: 0, anchor: true },
+    { x: 392, y: 545, region: 0, anchor: true },
+    { x: 213, y: 242, region: 1, anchor: true },
+    { x: 300, y: 300, region: 1, anchor: true },
+    { x: 260, y: 395, region: 1, anchor: true },
     { x: 419, y: 337, region: 2, guaranteed: 4, boss: true },
 ];
 export const oreSlots = [

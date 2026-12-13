@@ -1,7 +1,14 @@
 {
-    "background_color": "#233f30",
-    "description": "돌에 금을 내고 밀어붙여, 한 번에 연쇄로 파쇄하세요.",
+    "id": "./",
+    "name": "곡갱이.io",
+    "short_name": "곡갱이.io",
+    "description": "돌 쪽으로 움직이면 자동 채굴, 대시로 밀어붙이면 연쇄 파쇄. 광물을 모아 곡괭이를 강화하고 대광맥 원정에 도전하세요.",
+    "lang": "ko",
+    "start_url": "./",
+    "scope": "./",
     "display": "standalone",
+    "background_color": "#233f30",
+    "theme_color": "#233f30",
     "icons": [
         {
             "src": "src/assets/app-icon.svg",
@@ -9,11 +16,5 @@
             "type": "image/svg+xml",
             "purpose": "any"
         }
-    ],
-    "lang": "ko",
-    "name": "곡갱이.io",
-    "scope": "./",
-    "short_name": "곡갱이.io",
-    "start_url": "./",
-    "theme_color": "#233f30"
+    ]
 }

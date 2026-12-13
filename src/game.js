@@ -57,6 +57,7 @@ export function createGameSession({
     const mineRank = get('mine-rank');
     const mineRankList = get('mine-rank-list');
     const tool = get('tool');
+    const comboBadge = get('combo');
     const playerName = get('player-name');
     const breakCount = get('break-count');
     const nextTool = get('next-tool');
@@ -89,10 +90,10 @@ export function createGameSession({
     let lastHudFrame = -Infinity;
     let renderedLevel = -1;
     let carry = 0;
-    let queuedAttack = false;
+    let queuedDash = false;
     let sentMovement = '';
     let sentAt = -Infinity;
-    let lastAttackAt = -Infinity;
+    let lastDashAt = -Infinity;
     let lastMapAt = -Infinity;
     let rankKey = '';
     let progressKey = '';
@@ -152,12 +153,24 @@ export function createGameSession({
                 'click',
                 () => {
                     sendEmote(emote.id);
+                    emoteBar.classList.remove('open');
                     canvas.focus({ preventScroll: true });
                 },
                 { signal },
             );
             return button;
         }),
+    );
+
+    const emoteToggle = get('emote-toggle');
+    emoteToggle.addEventListener(
+        'click',
+        () => {
+            const open = emoteBar.classList.toggle('open');
+            emoteToggle.setAttribute('aria-expanded', String(open));
+            canvas.focus({ preventScroll: true });
+        },
+        { signal },
     );
 
     const moveStick = createStick(get('move-stick'), () => sound.unlock(), {
@@ -183,26 +196,26 @@ export function createGameSession({
         sound.playEmote();
     }
 
-    function requestAttack() {
+    function requestDash() {
         const now = performance.now();
-        if (now - lastAttackAt < 90) return;
-        lastAttackAt = now;
+        if (now - lastDashAt < 90) return;
+        lastDashAt = now;
         sound.unlock();
         if (online) {
             if (online.info().phase !== 'online') return;
-            queuedAttack = true;
+            queuedDash = true;
             sendInput(now);
         } else {
-            world?.attack();
+            world?.dash();
         }
     }
 
     function resetInputs() {
-        queuedAttack = false;
+        queuedDash = false;
         held.clear();
         moveStick.reset();
-        world?.cancelAttack();
-        if (online && online.info().phase === 'online') online.send({ x: 0, y: 0, attack: false });
+        world?.cancelDash();
+        if (online && online.info().phase === 'online') online.send({ x: 0, y: 0, dash: false });
         sentMovement = '';
     }
 
@@ -290,7 +303,7 @@ export function createGameSession({
         const ctx = mineMapContext;
         const cx = mineMap.width / 2;
         const cy = mineMap.height / 2;
-        const scale = 0.118;
+        const scale = 0.09;
         ctx.fillStyle = '#243c30';
         ctx.fillRect(0, 0, mineMap.width, mineMap.height);
         ctx.fillStyle = '#355041';
@@ -391,7 +404,7 @@ export function createGameSession({
 
     function objectiveText(state) {
         if (state.expedition?.label) return `목표 · ${state.expedition.label}`;
-        if (state.level === 0) return '목표 · 돌을 깨서 돌 곡괭이 재료 모으기';
+        if (state.level === 0) return '목표 · 연습 돌 무리에서 돌 모아 돌 곡괭이 만들기';
         if (state.level === 1) return '목표 · 구리 광맥에서 구리 모으기';
         if (state.level === 2) return '목표 · 철 능선에서 철 모으기';
         if (state.level === 3) return '목표 · 황금 협곡에서 금 모으기';
@@ -409,12 +422,19 @@ export function createGameSession({
     }
 
     function refresh(state) {
+        const nearPrimed = state.rocks?.some(
+            (rock) =>
+                (rock.primed || rock.cracks?.some((crack) => crack.armed)) &&
+                Math.hypot(rock.x - state.player.x, rock.y - state.player.y) < 190,
+        );
+        // The tutorial checklist stays until the loop is proven: first
+        // upgrade done and a dozen breaks in.
         const miningStep =
-            state.level > 0
+            state.level >= 2 || (state.level >= 1 && (state.stats?.kills ?? 0) >= 12)
                 ? 'delve'
                 : state.stats?.kills > 0 || state.stats?.pickups > 0
                   ? 'gather'
-                  : state.target?.actor?.cracks?.some((crack) => crack.armed)
+                  : nearPrimed
                     ? 'ram'
                     : 'strike';
         if (arena.dataset.miningStep !== miningStep) arena.dataset.miningStep = miningStep;
@@ -434,8 +454,8 @@ export function createGameSession({
             )
                 toast(
                     `${current.name} 완성!`,
-                    next
-                        ? `이제 ${next.name} 재료를 모을 수 있어요.`
+                    current.ore
+                        ? `이제 ${minerals[current.ore].name}를 캘 수 있어요. 스윙·대시도 빨라졌어요.`
                         : '최고 등급 곡괭이를 만들었어요.',
                     'upgrade',
                 );
@@ -448,7 +468,16 @@ export function createGameSession({
             if (item.style.getPropertyValue('--progress') !== progress)
                 item.style.setProperty('--progress', progress);
         }
-        updateText(breakCount, `파쇄 ${state.stats?.kills ?? 0}`);
+        updateText(breakCount, `파쇄 ${state.stats?.kills ?? 0} · 점수 ${state.stats?.score ?? 0}`);
+        const combo = state.combo?.count ?? state.stats?.combo ?? 0;
+        comboBadge.hidden = combo < 2;
+        if (!comboBadge.hidden) updateText(comboBadge, `${combo} 콤보!`);
+        const dashLeft = Math.max(0, (state.dash?.readyAt ?? 0) - state.time);
+        const dashFraction = state.dash?.cooldownMs
+            ? Math.min(1, dashLeft / state.dash.cooldownMs)
+            : 0;
+        dashButton.style.setProperty('--dash-cooldown', String(dashFraction));
+        dashButton.dataset.ready = dashLeft <= 0 ? 'true' : 'false';
         if (state.player.name) updateText(playerName, state.player.name);
         const goal = objectiveText(state);
         objective.hidden = !goal;
@@ -470,16 +499,25 @@ export function createGameSession({
             expeditionKind = kind;
         }
         reportProgress(state);
+        const dashReady = state.time >= (state.dash?.readyAt ?? 0);
+        const prompt = nearPrimed
+            ? dashReady
+                ? touchScreen.matches
+                    ? '금이 갔어요! 오른쪽 대시 버튼으로 밀어붙여 연쇄 파쇄!'
+                    : '금이 갔어요! Space·클릭 대시로 밀어붙여 연쇄 파쇄!'
+                : '대시 충전 중… 스틱으로 밀어붙여도 깨져요'
+            : null;
         updateText(
             status,
-            (online && online.info().phase !== 'online'
-                ? connectionText(online.info()) + '…'
-                : state.message) ||
+            prompt ||
+                (online && online.info().phase !== 'online'
+                    ? connectionText(online.info()) + '…'
+                    : state.message) ||
                 (state.level > 0
                     ? ''
                     : touchScreen.matches
-                      ? '오른쪽 버튼으로 금 내기 · 왼쪽 스틱으로 밀어 깨기'
-                      : '클릭·Space로 금 내기 · WASD로 밀어 깨기'),
+                      ? '돌 쪽으로 이동하면 자동 채굴 · 오른쪽 버튼 대시로 파쇄'
+                      : '돌 쪽으로 이동하면 자동 채굴 · Space·클릭 대시로 파쇄'),
         );
         const { center, expedition } = state;
         const compactFight = Boolean(expedition?.boss) && !expedition.completed;
@@ -490,30 +528,51 @@ export function createGameSession({
             if (compactFight) mineRank.hidden = true;
             else showRank(state);
         }
+        // Level 0 points at the tutorial cluster, never at the far boss.
+        const tutorialRock =
+            state.level === 0
+                ? state.rocks
+                      .filter((rock) => rock.tutorial || rock.slot?.tutorial)
+                      .sort(
+                          (a, b) =>
+                              Math.hypot(a.x - state.player.x, a.y - state.player.y) -
+                              Math.hypot(b.x - state.player.x, b.y - state.player.y),
+                      )[0]
+                : null;
         const goalPoint =
             expedition ??
-            (state.level === 1
-                ? onlineMode
-                    ? onlineCopperRavineCenter
-                    : copperRavineCenter
-                : state.level === 2
+            (state.level === 0
+                ? tutorialRock
+                : state.level === 1
                   ? onlineMode
-                      ? onlineIronRidgeCenter
-                      : ironRidgeCenter
-                  : center);
-        compass.hidden = compactFight || !goalPoint;
+                      ? onlineCopperRavineCenter
+                      : copperRavineCenter
+                  : state.level === 2
+                    ? onlineMode
+                        ? onlineIronRidgeCenter
+                        : ironRidgeCenter
+                    : center);
+        const goalDistance = goalPoint
+            ? Math.hypot(goalPoint.x - state.player.x, goalPoint.y - state.player.y)
+            : Infinity;
+        compass.hidden = compactFight || !goalPoint || goalDistance < 95;
         mineMap.hidden = compass.hidden;
         showExpeditionBoss(state);
         if (!compass.hidden) {
             drawMineMap(state);
             const label =
                 expedition?.label ??
-                (state.level === 1 ? '구리 광맥' : state.level === 2 ? '철 능선' : '대광맥');
+                (state.level === 0
+                    ? '연습 돌 무리'
+                    : state.level === 1
+                      ? '구리 광맥'
+                      : state.level === 2
+                        ? '철 능선'
+                        : '대광맥');
             const x = goalPoint.x - state.player.x;
             const y = goalPoint.y - state.player.y;
-            const distance = Math.hypot(x, y);
             compass.style.setProperty('--bearing', view.screenAngle({ x, y }) + 'rad');
-            updateText(centerDistance, distance < 95 ? label : label + ' ' + Math.round(distance));
+            updateText(centerDistance, label + ' ' + Math.round(goalDistance / 10) + 'm');
         }
     }
 
@@ -531,11 +590,11 @@ export function createGameSession({
         if (!online) return;
         const { x, y } = getAxes();
         const movement = x.toFixed(3) + ':' + y.toFixed(3);
-        if (!queuedAttack && movement === sentMovement && now - sentAt < 100) return;
-        if (!online.send({ x, y, attack: queuedAttack })) return;
+        if (!queuedDash && movement === sentMovement && now - sentAt < 100) return;
+        if (!online.send({ x, y, dash: queuedDash })) return;
         sentMovement = movement;
         sentAt = now;
-        queuedAttack = false;
+        queuedDash = false;
     }
 
     function startOffline() {
@@ -597,24 +656,24 @@ export function createGameSession({
         (event) => {
             if (event.button !== 0 || event.pointerType === 'touch') return;
             canvas.focus({ preventScroll: true });
-            requestAttack();
+            requestDash();
         },
         { signal },
     );
-    const attackButton = get('attack-button');
-    attackButton.addEventListener(
+    const dashButton = get('dash-button');
+    dashButton.addEventListener(
         'pointerdown',
         (event) => {
             if (event.button !== 0) return;
             event.preventDefault();
-            requestAttack();
+            requestDash();
         },
         { signal },
     );
-    attackButton.addEventListener(
+    dashButton.addEventListener(
         'click',
         (event) => {
-            if (event.detail === 0) requestAttack();
+            if (event.detail === 0) requestDash();
         },
         { signal },
     );
@@ -660,9 +719,13 @@ export function createGameSession({
                 if (online) sendInput(performance.now());
                 return;
             }
-            if (event.code === 'Space') {
+            if (
+                event.code === 'Space' ||
+                event.code === 'ShiftLeft' ||
+                event.code === 'ShiftRight'
+            ) {
                 event.preventDefault();
-                if (!event.repeat) requestAttack();
+                if (!event.repeat) requestDash();
                 return;
             }
             const emoteIndex = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(

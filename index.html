@@ -3,11 +3,6 @@
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-        <meta name="theme-color" content="#233f30" />
-        <meta
-            name="description"
-            content="돌에 금을 내고 밀어붙여 연쇄로 파쇄하는 공유 채굴터 게임. 광물을 모아 곡괭이를 강화하고 대광맥 원정에 도전하세요."
-        />
         <meta
             name="pickaxe-multiplayer-health"
             content="https://bloom-pickaxe.byh-playground.workers.dev/health"
@@ -15,6 +10,11 @@
         <title>곡갱이.io</title>
         <!-- bloom-pwa:start -->
         <link rel="manifest" href="manifest.webmanifest" />
+        <meta name="theme-color" content="#233f30" />
+        <meta
+            name="description"
+            content="돌 쪽으로 움직이면 자동 채굴, 대시로 밀어붙이면 연쇄 파쇄. 광물을 모아 곡괭이를 강화하고 대광맥 원정에 도전하세요."
+        />
         <link rel="icon" href="./src/assets/app-icon.svg" type="image/svg+xml" />
         <link rel="apple-touch-icon" href="./src/assets/app-icon.svg" />
         <meta name="apple-mobile-web-app-title" content="곡갱이.io" />
@@ -23,7 +23,7 @@
         <meta property="og:title" content="곡갱이.io" />
         <meta
             property="og:description"
-            content="돌에 금을 내고 밀어붙여, 한 번에 연쇄로 파쇄하세요."
+            content="돌 쪽으로 움직이면 자동 채굴, 대시로 밀어붙이면 연쇄 파쇄. 광물을 모아 곡괭이를 강화하고 대광맥 원정에 도전하세요."
         />
         <meta
             property="og:image"
@@ -42,7 +42,7 @@
             <canvas
                 id="field"
                 tabindex="0"
-                aria-label="광물 몹과 파편이 있는 채굴터. 방향키나 WASD로 이동하고 스페이스나 클릭으로 공격합니다."
+                aria-label="광물 몹과 파편이 있는 채굴터. 방향키나 WASD로 이동하면 자동 채굴하고, 스페이스나 클릭으로 대시해 금 간 돌을 파쇄합니다."
             ></canvas>
 
             <header class="top">
@@ -58,12 +58,13 @@
                 </section>
                 <div class="field-guide">
                     <ol class="mining-steps" aria-label="채굴 순서">
-                        <li data-phase="strike">금 내기</li>
-                        <li data-phase="ram">연쇄 파쇄</li>
+                        <li data-phase="strike">자동 채굴</li>
+                        <li data-phase="ram">대시 파쇄</li>
                         <li data-phase="gather">곡괭이 강화</li>
                     </ol>
+                    <p id="combo" class="combo" hidden></p>
                     <p id="status" class="status" role="status" aria-live="polite">
-                        가까운 돌에 곡괭이를 휘둘러 금을 내세요
+                        돌 쪽으로 이동하면 자동으로 금을 내요
                     </p>
                     <p id="objective" class="objective" hidden></p>
                 </div>
@@ -102,8 +103,8 @@
                 </div>
                 <canvas
                     id="mine-map"
-                    width="132"
-                    height="94"
+                    width="96"
+                    height="68"
                     aria-label="주변 광맥 지도"
                     hidden
                 ></canvas>
@@ -122,6 +123,9 @@
                 <span id="expedition-opening"></span>
             </section>
 
+            <button id="emote-toggle" type="button" aria-label="이모트 열기" aria-expanded="false">
+                💬
+            </button>
             <nav id="emote-bar" aria-label="이모트 보내기"></nav>
 
             <section class="touch-sticks" aria-label="터치 조작">
@@ -132,10 +136,10 @@
                     <span>이동</span>
                 </div>
                 <div class="stick-control">
-                    <button type="button" class="stick-pad" id="attack-button" aria-label="공격">
-                        <span class="stick-knob" aria-hidden="true">⛏</span>
+                    <button type="button" class="stick-pad" id="dash-button" aria-label="대시">
+                        <span class="stick-knob" aria-hidden="true">💨</span>
                     </button>
-                    <span>공격</span>
+                    <span>대시</span>
                 </div>
             </section>
 
@@ -151,8 +155,8 @@
                     <p class="eyebrow">함께 파는 공유 채굴터</p>
                     <h1 id="game-title">곡갱이<span>.io</span></h1>
                     <p class="intro">
-                        돌에 금을 내고 몸으로 밀어붙이면 연쇄로 파쇄돼요. 광물을 모아 곡괭이를
-                        강화하고, 대광맥 원정까지 도전하세요.
+                        돌 쪽으로 움직이면 자동으로 금을 내고, 대시로 밀어붙이면 연쇄로 파쇄돼요.
+                        광물을 모아 곡괭이를 강화하고, 대광맥 원정까지 도전하세요.
                     </p>
 
                     <form id="entry-form" class="entry-form" autocomplete="off">
@@ -221,25 +225,26 @@
 
                     <div class="controls" aria-label="조작 방법">
                         <span class="desktop-controls">
-                            <kbd>W A S D</kbd> 이동 <span class="divider"></span> 클릭·<kbd
-                                >Space</kbd
-                            >
-                            공격 <span class="divider"></span> <kbd>1</kbd>–<kbd>5</kbd> 이모트
+                            <kbd>W A S D</kbd> 이동
+                            <span class="divider"></span> 클릭·<kbd>Space</kbd>·<kbd>Shift</kbd>
+                            대시 <span class="divider"></span> <kbd>1</kbd>–<kbd>5</kbd> 이모트
                         </span>
                         <span class="touch-controls">
-                            왼쪽 스틱 이동 <span class="divider"></span> 오른쪽 버튼 공격
+                            왼쪽 스틱 이동 <span class="divider"></span> 오른쪽 버튼 대시
                         </span>
                     </div>
                     <ol class="play-loop" aria-label="채굴 순서">
-                        <li><strong>금 내기</strong><span>곡괭이로 돌에 금을 내요</span></li>
-                        <li><strong>연쇄 파쇄</strong><span>금 간 돌을 밀어 한 번에 깨요</span></li>
+                        <li><strong>자동 채굴</strong><span>돌 쪽으로 움직이면 금이 가요</span></li>
+                        <li>
+                            <strong>대시 파쇄</strong><span>금 간 돌에 대시해 연쇄로 깨요</span>
+                        </li>
                         <li><strong>곡괭이 강화</strong><span>광물을 모아 더 단단한 돌로</span></li>
                         <li><strong>대광맥 원정</strong><span>황금 협곡 너머 보스에 도전</span></li>
                     </ol>
                 </div>
                 <div class="mine-scene" aria-hidden="true">
                     <canvas class="mine-art" id="mine-art"></canvas>
-                    <p class="scene-caption">금 내기 → 밀어붙이기 → 연쇄 파쇄!</p>
+                    <p class="scene-caption">이동 채굴 → 대시 → 연쇄 파쇄!</p>
                 </div>
             </div>
         </section>

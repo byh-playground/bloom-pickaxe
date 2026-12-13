@@ -7,8 +7,8 @@ import { createSound } from '../src/ui/sound.js';
 
 const inputs = (tick) =>
     new Map([
-        ['a', { x: Math.sin(tick / 40), y: Math.cos(tick / 55), attack: tick % 37 === 0 }],
-        ['b', { x: Math.cos(tick / 31), y: Math.sin(tick / 47), attack: tick % 41 === 0 }],
+        ['a', { x: Math.sin(tick / 40), y: Math.cos(tick / 55), dash: tick % 37 === 0 }],
+        ['b', { x: Math.cos(tick / 31), y: Math.sin(tick / 47), dash: tick % 41 === 0 }],
     ]);
 
 // Collect every mark eventId a world presents, tick by tick. Marks live
@@ -40,7 +40,7 @@ test('이벤트: 재시뮬레이션해도 같은 이벤트는 같은 eventId를 
     // uninterrupted run produced, so the presentation gate suppresses
     // the replay instead of sounding it again.
     for (let tick = 200; tick < 232; tick++)
-        rolled.tick(new Map([['a', { x: -1, y: 1, attack: tick % 5 === 0 }]]));
+        rolled.tick(new Map([['a', { x: -1, y: 1, dash: tick % 5 === 0 }]]));
     rolled.restoreSnapshot(partial);
     const replayed = collect(rolled, 200, 420);
     assert.deepEqual([...replayed].sort(), [...expected].sort());
@@ -52,35 +52,37 @@ test('이벤트: 예측에서만 있던 이벤트는 1회 재생으로 끝나고
     const gate = createPresentationGate();
     const world = createMineWorld(99, { online: true });
     world.join('a');
-    for (let tick = 0; tick < 60; tick++) world.tick(inputs(tick));
+    for (let tick = 0; tick < 60; tick++)
+        world.tick(new Map([['a', { x: Math.sin(tick / 40), y: Math.cos(tick / 55) }]]));
     const partial = world.captureSnapshot();
-    // Predicted attack: a swing mark sounds immediately.
-    world.tick(new Map([['a', { x: 0, y: 0, attack: true }]]));
+    // Predicted dash: a swing mark sounds immediately.
+    world.tick(new Map([['a', { x: 0, y: 0, dash: true }]]));
     const predicted = world
         .snapshot('a')
-        .marks.filter((mark) => mark.kind === 'swing')
+        .marks.filter((mark) => mark.kind === 'dash')
         .map((mark) => mark.eventId);
     assert.ok(predicted.length > 0);
     for (const id of predicted) assert.ok(gate.claim(id), '예측 이벤트는 재생돼야 한다');
-    // Confirmation erases it: rollback and resimulate without the attack.
+    // Confirmation erases it: rollback and resimulate without the dash.
     world.restoreSnapshot(partial);
-    world.tick(new Map([['a', { x: 0, y: 0, attack: false }]]));
+    world.tick(new Map([['a', { x: 0, y: 0, dash: false }]]));
     const confirmed = world
         .snapshot('a')
-        .marks.filter((mark) => mark.kind === 'swing')
+        .marks.filter((mark) => mark.kind === 'dash')
         .map((mark) => mark.eventId);
     assert.ok(
         confirmed.every((id) => !predicted.includes(id)),
         '사라진 예측 이벤트가 확정 경로에 없어야 한다',
     );
     // The same deterministic event reappearing is suppressed, but a
-    // genuinely new swing at a later tick plays.
+    // genuinely new dash at a later tick plays.
     for (const id of predicted) assert.ok(!gate.claim(id));
-    for (let tick = 0; tick < 40; tick++) world.tick(inputs(tick));
-    world.tick(new Map([['a', { x: 0, y: 0, attack: true }]]));
+    for (let tick = 0; tick < 40; tick++)
+        world.tick(new Map([['a', { x: Math.sin(tick / 40), y: Math.cos(tick / 55) }]]));
+    world.tick(new Map([['a', { x: 0, y: 0, dash: true }]]));
     const later = world
         .snapshot('a')
-        .marks.filter((mark) => mark.kind === 'swing')
+        .marks.filter((mark) => mark.kind === 'dash')
         .map((mark) => mark.eventId)
         .filter((id) => !predicted.includes(id));
     assert.ok(later.length > 0 && later.every((id) => gate.claim(id)));
@@ -99,8 +101,11 @@ test('이벤트: 마일스톤 eventId는 틱이 달라도 같다', () => {
         const graph = decodeStateGraph(JSON.parse(JSON.stringify(world.serialize())));
         graph.participants.get('a').bag.stone = 50;
         world.restore(encodeStateGraph(graph));
-        world.tick(new Map());
-        const mark = world.snapshot('a').marks.find((entry) => entry.kind === 'upgrade');
+        let mark;
+        for (let tick = 0; tick < 30 && !mark; tick++) {
+            world.tick(new Map());
+            mark = world.snapshot('a').marks.find((entry) => entry.kind === 'upgrade');
+        }
         world.dispose();
         return mark;
     };

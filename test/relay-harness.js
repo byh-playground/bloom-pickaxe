@@ -1,5 +1,5 @@
 import { createMineRoom } from '../server/room-core.js';
-import { encodeAttackInput, encodeHeldInput } from '../src/online/input-codec.js';
+import { encodeDashInput, encodeHeldInput } from '../src/online/input-codec.js';
 import { MINE_COMPATIBILITY } from '../src/online/network-settings.js';
 import { createMineReplica } from '../src/online/replica.js';
 import {
@@ -68,9 +68,9 @@ export function createRelayHarness() {
                 client.sequence = next;
                 return true;
             },
-            submitAttack() {
+            submitDash() {
                 const next = client.sequence + 1;
-                if (!client.session?.submitLocal(next, encodeAttackInput(), client.input.submit))
+                if (!client.session?.submitLocal(next, encodeDashInput(), client.input.submit))
                     return false;
                 client.sequence = next;
                 return true;
