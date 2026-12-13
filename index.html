@@ -4,41 +4,251 @@
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="theme-color" content="#233f30" />
+        <meta
+            name="description"
+            content="돌에 금을 내고 밀어붙여 연쇄로 파쇄하는 공유 채굴터 게임. 광물을 모아 곡괭이를 강화하고 대광맥 원정에 도전하세요."
+        />
+        <meta
+            name="pickaxe-multiplayer-health"
+            content="https://bloom-pickaxe.byh-playground.workers.dev/health"
+        />
         <title>곡갱이.io</title>
-        <link rel="stylesheet" href="./menu.css" />
-        <script type="module" src="./menu.js"></script>
+        <!-- bloom-pwa:start -->
+        <link rel="manifest" href="manifest.webmanifest" />
+        <link rel="icon" href="./src/assets/app-icon.svg" type="image/svg+xml" />
+        <link rel="apple-touch-icon" href="./src/assets/app-icon.svg" />
+        <meta name="apple-mobile-web-app-title" content="곡갱이.io" />
+        <meta property="og:type" content="website" />
+        <meta property="og:url" content="https://byh-playground.github.io/bloom-pickaxe/" />
+        <meta property="og:title" content="곡갱이.io" />
+        <meta
+            property="og:description"
+            content="돌에 금을 내고 밀어붙여, 한 번에 연쇄로 파쇄하세요."
+        />
+        <meta
+            property="og:image"
+            content="https://byh-playground.github.io/bloom-pickaxe/src/assets/app-share.svg"
+        />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta name="twitter:card" content="summary_large_image" />
+        <!-- bloom-pwa:end -->
+        <link rel="stylesheet" href="./src/ui/menu.css" />
+        <link rel="stylesheet" href="./src/ui/game.css" />
+        <script type="module" src="./src/main.js"></script>
     </head>
     <body>
-        <main class="title-screen">
-            <section class="entry" aria-labelledby="game-title">
-                <h1 id="game-title">곡갱이<span>.io</span></h1>
-                <p class="intro">돌에 금을 내고 밀어붙여, 한 번에 파쇄하세요.</p>
-                <div class="actions">
-                    <button class="start" type="button" aria-describedby="menu-status">
-                        <span class="start-mark" aria-hidden="true"></span>
-                        <span class="start-label">게임 시작</span>
-                        <span class="arrow" aria-hidden="true">→</span>
+        <main id="game" class="fracture" aria-label="채굴터" hidden>
+            <canvas
+                id="field"
+                tabindex="0"
+                aria-label="광물 몹과 파편이 있는 채굴터. 방향키나 WASD로 이동하고 스페이스나 클릭으로 공격합니다."
+            ></canvas>
+
+            <header class="top">
+                <section class="tool-card" aria-label="내 곡괭이">
+                    <span class="tool-icon" aria-hidden="true">⛏</span>
+                    <div class="tool-info">
+                        <strong id="tool">나무 곡괭이</strong>
+                        <span class="tool-meta">
+                            <span id="player-name">광부</span>
+                            <span id="break-count">파쇄 0</span>
+                        </span>
+                    </div>
+                </section>
+                <div class="field-guide">
+                    <ol class="mining-steps" aria-label="채굴 순서">
+                        <li data-phase="strike">금 내기</li>
+                        <li data-phase="ram">연쇄 파쇄</li>
+                        <li data-phase="gather">곡괭이 강화</li>
+                    </ol>
+                    <p id="status" class="status" role="status" aria-live="polite">
+                        가까운 돌에 곡괭이를 휘둘러 금을 내세요
+                    </p>
+                    <p id="objective" class="objective" hidden></p>
+                </div>
+                <div class="hud-actions">
+                    <button
+                        id="sound-toggle"
+                        type="button"
+                        aria-label="소리 끄기"
+                        aria-pressed="true"
+                        title="소리 켜기/끄기 (M)"
+                    >
+                        <span aria-hidden="true">🔊</span>
                     </button>
-                    <a class="practice" href="./fracture.html?offline=1">혼자 연습</a>
-                </div>
-                <p id="menu-status" class="status" role="status" aria-live="polite"></p>
-                <div class="controls" aria-label="조작 방법">
-                    <span class="desktop-controls"
-                        ><kbd>W A S D</kbd> 이동 <span class="divider"></span> 클릭 공격</span
+                    <button
+                        id="reset"
+                        type="button"
+                        aria-label="처음 상태로 되돌리기"
+                        title="처음부터"
                     >
-                    <span class="touch-controls"
-                        >왼쪽 스틱 이동 <span class="divider"></span> 오른쪽 버튼 공격</span
+                        <span aria-hidden="true">↺</span>
+                    </button>
+                    <button
+                        id="return-menu"
+                        type="button"
+                        aria-label="메인 메뉴로 나가기"
+                        title="메뉴 (Esc)"
                     >
+                        <span aria-hidden="true">☰</span>
+                    </button>
                 </div>
-                <ol class="play-loop" aria-label="채굴 순서">
-                    <li>금 내기</li>
-                    <li>연쇄 파쇄</li>
-                    <li>곡괭이 강화</li>
-                </ol>
+            </header>
+
+            <aside id="online-panel" aria-label="채굴터 정보" hidden>
+                <div class="mine-panel-header">
+                    <span id="connection-status" role="status">연결 확인 중</span>
+                </div>
+                <canvas
+                    id="mine-map"
+                    width="132"
+                    height="94"
+                    aria-label="주변 광맥 지도"
+                    hidden
+                ></canvas>
+                <div id="center-compass" hidden>
+                    <span class="compass-arrow" aria-hidden="true"></span>
+                    <span id="center-distance"></span>
+                </div>
+                <section id="mine-rank" aria-label="파쇄 순위" hidden>
+                    <strong>파쇄 순위</strong>
+                    <ol id="mine-rank-list"></ol>
+                </section>
+            </aside>
+            <section id="expedition-boss" aria-label="대광맥 상태" hidden>
+                <strong id="expedition-plates"></strong>
+                <div id="expedition-meter" aria-hidden="true"></div>
+                <span id="expedition-opening"></span>
             </section>
-            <div class="mine-scene" aria-hidden="true">
-                <canvas class="mine-art"></canvas>
-            </div>
+
+            <nav id="emote-bar" aria-label="이모트 보내기"></nav>
+
+            <section class="touch-sticks" aria-label="터치 조작">
+                <div class="stick-control">
+                    <div class="stick-pad" id="move-stick" aria-label="이동 방향">
+                        <span class="stick-knob" aria-hidden="true">✥</span>
+                    </div>
+                    <span>이동</span>
+                </div>
+                <div class="stick-control">
+                    <button type="button" class="stick-pad" id="attack-button" aria-label="공격">
+                        <span class="stick-knob" aria-hidden="true">⛏</span>
+                    </button>
+                    <span>공격</span>
+                </div>
+            </section>
+
+            <footer class="bag" aria-label="곡괭이 개조 재료">
+                <strong id="next-tool">다음 · 돌 곡괭이</strong>
+                <ul id="ingredients" aria-label="보유량과 필요한 양"></ul>
+            </footer>
         </main>
+
+        <section id="menu" class="menu-overlay" aria-labelledby="game-title">
+            <div class="title-screen">
+                <div class="entry">
+                    <p class="eyebrow">함께 파는 공유 채굴터</p>
+                    <h1 id="game-title">곡갱이<span>.io</span></h1>
+                    <p class="intro">
+                        돌에 금을 내고 몸으로 밀어붙이면 연쇄로 파쇄돼요. 광물을 모아 곡괭이를
+                        강화하고, 대광맥 원정까지 도전하세요.
+                    </p>
+
+                    <form id="entry-form" class="entry-form" autocomplete="off">
+                        <label class="nickname-label" for="nickname">광부 이름</label>
+                        <div class="nickname-row">
+                            <input
+                                id="nickname"
+                                name="nickname"
+                                type="text"
+                                maxlength="16"
+                                autocomplete="nickname"
+                                aria-describedby="nickname-help"
+                            />
+                            <button
+                                id="nickname-shuffle"
+                                type="button"
+                                aria-label="무작위 이름 만들기"
+                                title="무작위 이름"
+                            >
+                                <span aria-hidden="true">🎲</span>
+                            </button>
+                        </div>
+                        <p id="nickname-help" class="nickname-help">
+                            비워 두면 자동으로 지어 드려요. 이름은 이름표와 순위에 표시돼요.
+                        </p>
+                        <div class="actions">
+                            <button
+                                id="start-online"
+                                class="start"
+                                type="submit"
+                                aria-describedby="menu-status"
+                                disabled
+                            >
+                                <span class="start-mark" aria-hidden="true"></span>
+                                <span class="start-label">연결 확인 중…</span>
+                                <span class="arrow" aria-hidden="true">→</span>
+                            </button>
+                            <button id="start-offline" class="practice" type="button">
+                                혼자 연습하기
+                            </button>
+                            <button id="menu-retry" class="retry" type="button" hidden>
+                                온라인 다시 확인
+                            </button>
+                        </div>
+                    </form>
+
+                    <p id="menu-status" class="status" role="status" aria-live="polite">
+                        온라인 채굴터를 확인하고 있어요.
+                    </p>
+                    <p id="best-record" class="best-record" hidden></p>
+
+                    <div class="menu-tools">
+                        <button
+                            id="menu-sound-toggle"
+                            type="button"
+                            aria-label="소리 끄기"
+                            aria-pressed="true"
+                        >
+                            <span aria-hidden="true">🔊</span> 소리
+                        </button>
+                        <button id="install-app" type="button" hidden>
+                            <span aria-hidden="true">📲</span> 앱 설치
+                        </button>
+                        <span id="game-version" class="game-version"></span>
+                    </div>
+
+                    <div class="controls" aria-label="조작 방법">
+                        <span class="desktop-controls">
+                            <kbd>W A S D</kbd> 이동 <span class="divider"></span> 클릭·<kbd
+                                >Space</kbd
+                            >
+                            공격 <span class="divider"></span> <kbd>1</kbd>–<kbd>5</kbd> 이모트
+                        </span>
+                        <span class="touch-controls">
+                            왼쪽 스틱 이동 <span class="divider"></span> 오른쪽 버튼 공격
+                        </span>
+                    </div>
+                    <ol class="play-loop" aria-label="채굴 순서">
+                        <li><strong>금 내기</strong><span>곡괭이로 돌에 금을 내요</span></li>
+                        <li><strong>연쇄 파쇄</strong><span>금 간 돌을 밀어 한 번에 깨요</span></li>
+                        <li><strong>곡괭이 강화</strong><span>광물을 모아 더 단단한 돌로</span></li>
+                        <li><strong>대광맥 원정</strong><span>황금 협곡 너머 보스에 도전</span></li>
+                    </ol>
+                </div>
+                <div class="mine-scene" aria-hidden="true">
+                    <canvas class="mine-art" id="mine-art"></canvas>
+                    <p class="scene-caption">금 내기 → 밀어붙이기 → 연쇄 파쇄!</p>
+                </div>
+            </div>
+        </section>
+
+        <div id="toast-region" aria-live="polite" aria-atomic="false"></div>
+        <noscript>
+            <p style="padding: 24px; font-family: system-ui, sans-serif">
+                곡갱이.io를 플레이하려면 자바스크립트를 켜 주세요.
+            </p>
+        </noscript>
     </body>
 </html>

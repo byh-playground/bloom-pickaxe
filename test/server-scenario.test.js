@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { WebSocket } from 'ws';
+import { startLocalMine } from '../server/local.js';
+import { encodeHeldInput } from '../src/online/input-codec.js';
+import { MINE_COMPATIBILITY, MINE_TICK_RATE } from '../src/online/network-settings.js';
+import { createMineReplica } from '../src/online/replica.js';
+import { createRegionInputClient } from '../src/vendor/gamekit/region-sync.js';
+import { CHANNEL_JOIN_CLOSE_CODES } from '../src/vendor/gamekit/transport.js';
+
+const guestA = { nickname: '광부 갑', displayId: 'AAAA' };
+const guestB = { nickname: '광부 을', displayId: 'BBBB' };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// A browser-shaped client over a real socket: hello, welcome, start, then
+// binary sealed batches into a replica session, exactly like
+// src/online/client.js but without rendering.
+function connect(url, guest, extra = {}) {
+    const socket = new WebSocket(url);
+    socket.binaryType = 'arraybuffer';
+    const client = {
+        socket,
+        session: null,
+        input: null,
+        sequence: 0,
+        playerId: null,
+        channel: null,
+        ticket: null,
+        emotes: [],
+        listeners: new Set(),
+        closed: new Promise((resolve) => socket.once('close', (code) => resolve({ code }))),
+        send(frame) {
+            socket.send(JSON.stringify(frame));
+        },
+        submitHeld(x, y) {
+            return client.input?.submit(++client.sequence, encodeHeldInput(x, y));
+        },
+    };
+    socket.on('message', (data, isBinary) => {
+        if (isBinary) {
+            for (const listener of client.listeners) listener(new Uint8Array(data));
+            return;
+        }
+        const message = JSON.parse(data.toString());
+        if (message.type === 'welcome') {
+            client.playerId = message.playerId;
+            client.channel = message.channel;
+            client.ticket = message.ticket;
+            client.tickRate = message.tickRate;
+        } else if (message.type === 'start') {
+            client.session = createMineReplica({
+                playerId: client.playerId,
+                onHash: (report) => client.send({ type: 'hash', ...report }),
+            });
+            const replica = client.session.start(message);
+            client.sequence = message.sequenceBase;
+            client.input = createRegionInputClient({
+                replica,
+                localPlayerId: client.playerId,
+                observer: true,
+                transport: {
+                    send: (bytes) => {
+                        socket.send(bytes);
+                        return true;
+                    },
+                    subscribe: (listener) => {
+                        client.listeners.add(listener);
+                        return () => client.listeners.delete(listener);
+                    },
+                },
+            });
+        } else if (message.type === 'membership') {
+            client.session?.scheduleEvent(message.event);
+        } else if (message.type === 'checkpoint-request') {
+            const checkpoint = client.session?.checkpoint();
+            if (checkpoint) client.send({ type: 'checkpoint', id: message.id, ...checkpoint });
+        } else if (message.type === 'emote') {
+            client.emotes.push(message);
+        }
+    });
+    socket.once('open', () =>
+        socket.send(JSON.stringify({ type: 'hello', ...MINE_COMPATIBILITY, guest, ...extra })),
+    );
+    client.waitReady = async (label) => {
+        const deadline = Date.now() + 10000;
+        while (Date.now() < deadline) {
+            client.session?.advance();
+            if (client.session?.ready) return;
+            await sleep(20);
+        }
+        throw Error('Timed out waiting for ' + label);
+    };
+    client.advanceFor = async (ms) => {
+        const until = Date.now() + ms;
+        while (Date.now() < until) {
+            client.session?.advance();
+            await sleep(16);
+        }
+        client.session?.advance();
+    };
+    return client;
+}
+
+async function syncTicks(x, y) {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+        x.session.advance();
+        y.session.advance();
+        if (x.session.tick === y.session.tick) return;
+        await sleep(10);
+    }
+    throw Error(`ticks did not converge: ${x.session.tick} vs ${y.session.tick}`);
+}
+
+test('local mine relay server scenario', { timeout: 40000 }, async (t) => {
+    const server = await startLocalMine({ port: 0, channelCount: 2 });
+    t.after(() => server.close());
+    const socketUrl = server.url.replace('http:', 'ws:') + '/multiplayer';
+
+    const health = await (await fetch(server.url + '/health')).json();
+    assert.deepEqual(
+        { protocol: health.protocol, version: health.version, available: health.available },
+        { ...MINE_COMPATIBILITY, available: true },
+    );
+
+    // Two players pack into the same (fullest) channel and see each other
+    // through their own replicas; the server only relays sealed inputs.
+    const a = connect(socketUrl, guestA);
+    await a.waitReady('A ready');
+    assert.equal(a.tickRate, MINE_TICK_RATE);
+    assert.ok(a.playerId && a.channel && a.ticket);
+    const b = connect(socketUrl, guestB);
+    await b.waitReady('B ready');
+    assert.equal(b.channel, a.channel);
+    assert.notEqual(b.playerId, a.playerId);
+    await a.advanceFor(300);
+    assert.equal(a.session.snapshot().others[0]?.name, guestB.nickname);
+    assert.equal(b.session.snapshot().others[0]?.name, guestA.nickname);
+    assert.ok(a.session.snapshot().ranking.every((entry) => typeof entry.name === 'string'));
+
+    // Held movement input moves the player on both replicas identically.
+    const start = a.session.snapshot().player;
+    a.submitHeld(1, 0);
+    await Promise.all([a.advanceFor(900), b.advanceFor(900)]);
+    const moved = Math.hypot(
+        a.session.snapshot().player.x - start.x,
+        a.session.snapshot().player.y - start.y,
+    );
+    assert.ok(moved > 30, `player should move under input (moved ${moved})`);
+    a.submitHeld(0, 0);
+    await Promise.all([a.advanceFor(400), b.advanceFor(400)]);
+    await syncTicks(a, b);
+    assert.equal(a.session.world.stateHash(), b.session.world.stateHash());
+
+    // Emotes broadcast to the other player only.
+    a.send({ type: 'emote', id: 1 });
+    await sleep(200);
+    assert.equal(b.emotes.length, 1);
+    assert.deepEqual(
+        { playerId: b.emotes[0].playerId, id: b.emotes[0].id },
+        { playerId: a.playerId, id: 1 },
+    );
+    assert.equal(a.emotes.length, 0);
+
+    // Abrupt disconnect holds the seat; resume returns the same player
+    // through a donated checkpoint.
+    b.socket.terminate();
+    await b.closed;
+    await sleep(200);
+    const resumed = connect(socketUrl, guestB, {
+        resume: { channel: b.channel, ticket: b.ticket },
+    });
+    await resumed.waitReady('resume ready');
+    assert.equal(resumed.playerId, b.playerId);
+    assert.equal(resumed.channel, b.channel);
+    await Promise.all([a.advanceFor(400), resumed.advanceFor(400)]);
+    await syncTicks(a, resumed);
+    assert.equal(a.session.world.stateHash(), resumed.session.world.stateHash());
+
+    // A bogus resume ticket is an invalid session, not a fresh admission.
+    const bogus = connect(socketUrl, guestB, {
+        resume: { channel: b.channel, ticket: 'no-such-ticket' },
+    });
+    assert.equal((await bogus.closed).code, CHANNEL_JOIN_CLOSE_CODES.invalidSession);
+
+    // Version mismatch is rejected before assignment.
+    const stale = connect(socketUrl, guestA, { version: '0.0.0-stale' });
+    assert.equal((await stale.closed).code, CHANNEL_JOIN_CLOSE_CODES.versionMismatch);
+
+    // Explicit leave closes cleanly and frees the seat immediately.
+    a.send({ type: 'leave' });
+    assert.equal((await a.closed).code, 1000);
+    resumed.send({ type: 'leave' });
+    assert.equal((await resumed.closed).code, 1000);
+});

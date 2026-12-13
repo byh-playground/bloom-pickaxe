@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#233f30"/>
+  <circle cx="930" cy="315" r="240" fill="#2e5240"/>
+  <path d="M760 470 L860 320 L930 380 L1000 300 L1110 470 Z" fill="#8a8f84"/>
+  <path d="M860 320 L930 380 L1000 300 L1050 380 L930 470 L810 400 Z" fill="#a8aaa2"/>
+  <path d="M930 380 L906 428 L944 442 L920 492" fill="none" stroke="#eab644" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M790 210 Q930 110 1076 196 Q986 172 930 210 Q866 170 790 210 Z" fill="#d2e5f5"/>
+  <rect x="916" y="186" width="30" height="220" rx="15" transform="rotate(24 931 296)" fill="#b9875f"/>
+  <text x="90" y="290" font-family="sans-serif" font-size="104" font-weight="800" fill="#fff6db">곡갱이.io</text>
+  <text x="94" y="368" font-family="sans-serif" font-size="40" fill="#cfe3c8">금 내기 · 연쇄 파쇄 · 곡괭이 강화</text>
+</svg>

@@ -1,0 +1,19 @@
+{
+    "background_color": "#233f30",
+    "description": "돌에 금을 내고 밀어붙여, 한 번에 연쇄로 파쇄하세요.",
+    "display": "standalone",
+    "icons": [
+        {
+            "src": "src/assets/app-icon.svg",
+            "sizes": "any",
+            "type": "image/svg+xml",
+            "purpose": "any"
+        }
+    ],
+    "lang": "ko",
+    "name": "곡갱이.io",
+    "scope": "./",
+    "short_name": "곡갱이.io",
+    "start_url": "./",
+    "theme_color": "#233f30"
+}

@@ -1,0 +1,14 @@
+{
+    "$schema": "https://byh-playground.github.io/bloom-world/playground/bloom-game.schema.json",
+    "desc": "돌에 금을 내고 밀어붙여 연쇄로 파쇄하는 공유 채굴터 게임입니다. 광물을 모아 곡괭이를 강화하고 대광맥 원정에 도전하세요.",
+    "en": "PICKAXE.IO",
+    "genre": "action",
+    "points": [
+        "금 내기 → 연쇄 파쇄 → 곡괭이 강화 루프",
+        "같은 채굴터에서 다른 광부와 함께 채굴",
+        "대광맥 보스를 깨고 황금 원정 완주"
+    ],
+    "schemaVersion": 1,
+    "tags": ["채굴", "연쇄 파쇄", "온라인"],
+    "title": "곡갱이.io"
+}

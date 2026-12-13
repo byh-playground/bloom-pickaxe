@@ -1,0 +1,54 @@
+{
+    "distCommit": "6e5efdd978f41d99f80546daabdbc3320c5a9d73",
+    "modules": {
+        "deterministic": {
+            "file": "deterministic.js",
+            "sha256": "86c7a6218a2adbeb6e3abdb2b5f82a2d64b0717793194e9c789aa5595212f9b0"
+        },
+        "emotes": {
+            "file": "emotes.js",
+            "sha256": "fe8523ab6890156025c1e06bd98824846398ca19362be6e95d7feb16e17b3992"
+        },
+        "game-server": {
+            "file": "game-server.js",
+            "sha256": "48023c392e7b95fa61b326959e4557493163fdccdcf006041dc8688e9c3d6770"
+        },
+        "game-server-cloudflare": {
+            "file": "game-server-cloudflare.js",
+            "sha256": "2498eb33c6267e8b238f0d4326346ac34ffc82db3a1cce3dbc519a0bcc56a2c4"
+        },
+        "input": {
+            "file": "input.js",
+            "sha256": "984e457702884567e001bc5380ef2dbf6b5803bce851e76136abfc1af08b6f5a"
+        },
+        "pwa": {
+            "file": "pwa.js",
+            "sha256": "02a6dfc400fcdae847b6e5dfc0ec19ecbe8144ecf77ecfe15f20981310693022"
+        },
+        "region-sync": {
+            "file": "region-sync.js",
+            "sha256": "5ac883a076f861b72804955d3b20b42a405c111daa019fad7e05922abac4458f"
+        },
+        "save": {
+            "file": "save.js",
+            "sha256": "540b2af25e91bd6b5683c3ae8f80484a951baea9dc90452233dd72c26a4696ed"
+        },
+        "simloop": {
+            "file": "simloop.js",
+            "sha256": "3406ead823b166fa5f2ad8e1e1d8690d893990cc1321872901daa2e9284cea66"
+        },
+        "transport": {
+            "file": "transport.js",
+            "sha256": "f9a50846ff8d4f2010ac6d5151632fd9a7676f8a2b6961e997815a6179e3f074"
+        }
+    },
+    "repository": "byh-playground/bloom-gamekit",
+    "sourceCommit": "0950c1d7a537267daa00a260713b5e2ddc557c97",
+    "tools": {
+        "pwa-build": {
+            "file": "pwa-build.mjs",
+            "sha256": "36422356cf48f7378eea98c52aacc373fd3618ee5a747bd103c7d7ebb0c84188"
+        }
+    },
+    "version": "v0.67.62"
+}
