@@ -351,8 +351,8 @@ function bakeScenery() {
 
 function bakeIronRidge(turned) {
     const image = document.createElement('canvas');
-    image.width = turned ? 418 : 548;
-    image.height = turned ? 548 : 385;
+    image.width = turned ? 470 : 604;
+    image.height = turned ? 604 : 432;
     const ox = image.width / 2;
     const oy = image.height / 2;
     const art = image.getContext('2d');
@@ -406,6 +406,14 @@ function bakeIronRidge(turned) {
         [-193, 50],
         [-229, 21],
     ];
+    // 잔디로 번지는 프린지 + 그림자로 슬랩 경계를 부드럽게 잇는다.
+    polygon(
+        art,
+        path(shelf.map(([x, y]) => [x * 1.1, y * 1.12])).map((q) => ({ x: q.x + 7, y: q.y + 9 })),
+        'rgba(52, 74, 54, 0.35)',
+    );
+    polygon(art, path(shelf.map(([x, y]) => [x * 1.1, y * 1.12])), '#93a86b');
+    polygon(art, path(shelf.map(([x, y]) => [x * 1.045, y * 1.055])), '#7d9470');
     polygon(art, path(shelf), '#617678');
     polygon(art, path(shelf.map(([x, y]) => [x * 0.9, y * 0.88])), '#8da6a4');
     polygon(
@@ -474,7 +482,55 @@ function bakeIronRidge(turned) {
         line(art, path(vein.map(([x, y]) => [x, y - 3])), '#d0dcca', 2.5);
     }
     const random = seeded(0x1a0d23);
-    for (let i = 0; i < 75; i++) {
+    // 경계선 위에 조약돌·풀포기를 흩뿌려 윤곽을 깨뜨린다.
+    for (let i = 0; i < shelf.length; i++) {
+        const [ax, ay] = shelf[i];
+        const [bx, by] = shelf[(i + 1) % shelf.length];
+        for (let t = 0.12; t < 1; t += 0.22) {
+            const spread = 0.97 + random() * 0.11;
+            const q = p((ax + (bx - ax) * t) * spread, (ay + (by - ay) * t) * spread);
+            if (random() < 0.55) {
+                ellipse(
+                    art,
+                    q.x,
+                    q.y,
+                    3 + random() * 4,
+                    2 + random() * 2,
+                    random() < 0.5 ? '#8b968a' : '#a9b39b',
+                );
+                ellipse(art, q.x - 1, q.y - 1.2, 1.8, 1.1, '#ccd4ba');
+            } else {
+                line(
+                    art,
+                    [
+                        { x: q.x - 2.5, y: q.y },
+                        { x: q.x - 3.5, y: q.y - 5.5 },
+                    ],
+                    '#5d8a4e',
+                    1.5,
+                );
+                line(
+                    art,
+                    [
+                        { x: q.x, y: q.y },
+                        { x: q.x + 0.5, y: q.y - 7 },
+                    ],
+                    '#6f9c5a',
+                    1.6,
+                );
+                line(
+                    art,
+                    [
+                        { x: q.x + 2.5, y: q.y },
+                        { x: q.x + 3.5, y: q.y - 5 },
+                    ],
+                    '#5d8a4e',
+                    1.5,
+                );
+            }
+        }
+    }
+    for (let i = 0; i < 160; i++) {
         const a = random() * TAU,
             radius = Math.sqrt(random()),
             q = p(Math.cos(a) * radius * 207, Math.sin(a) * radius * 106);
@@ -512,8 +568,8 @@ const ravineOutline = [
 
 function bakeCopperRavine(turned) {
     const image = document.createElement('canvas');
-    image.width = turned ? 486 : 560;
-    image.height = turned ? 560 : 420;
+    image.width = turned ? 544 : 624;
+    image.height = turned ? 624 : 472;
     const ox = image.width / 2;
     const oy = turned ? image.height / 2 : 160;
     const art = image.getContext('2d');
@@ -554,6 +610,14 @@ function bakeCopperRavine(turned) {
         '#d2bc84',
         15,
     );
+    // 잔디로 번지는 프린지 + 그림자로 협곡 슬랩 경계를 부드럽게 잇는다.
+    polygon(
+        art,
+        path(ravineOutline, 1.1).map((q) => ({ x: q.x + 7, y: q.y + 9 })),
+        'rgba(52, 74, 54, 0.35)',
+    );
+    polygon(art, path(ravineOutline, 1.1), '#93a86b');
+    polygon(art, path(ravineOutline, 1.045), '#7d8f5e');
     polygon(art, path(ravineOutline), '#647562');
     polygon(art, path(ravineOutline, 0.94), '#67666b');
     polygon(art, path(ravineOutline, 0.84), strata);
@@ -620,12 +684,74 @@ function bakeCopperRavine(turned) {
         line(art, path(seam.map(([x, y]) => [x, y - 3])), '#dbad79', 2.4);
     }
     const rng = seeded(0xc097e2);
-    for (let i = 0; i < 90; i++) {
+    // 경계선 위에 흙덩이·풀포기를 흩뿌려 윤곽을 깨뜨린다.
+    for (let i = 0; i < ravineOutline.length; i++) {
+        const [ax, ay] = ravineOutline[i];
+        const [bx, by] = ravineOutline[(i + 1) % ravineOutline.length];
+        for (let t = 0.1; t < 1; t += 0.2) {
+            const spread = 0.97 + rng() * 0.12;
+            const q = p((ax + (bx - ax) * t) * spread, (ay + (by - ay) * t) * spread);
+            if (rng() < 0.5) {
+                ellipse(
+                    art,
+                    q.x,
+                    q.y,
+                    3.4 + rng() * 4.4,
+                    2 + rng() * 2,
+                    rng() < 0.5 ? '#8a6a48' : '#a3805c',
+                );
+                ellipse(art, q.x - 1.2, q.y - 1.2, 2, 1.2, '#c9a878');
+            } else {
+                line(
+                    art,
+                    [
+                        { x: q.x - 2.5, y: q.y },
+                        { x: q.x - 3.5, y: q.y - 5.5 },
+                    ],
+                    '#5d8a4e',
+                    1.5,
+                );
+                line(
+                    art,
+                    [
+                        { x: q.x, y: q.y },
+                        { x: q.x + 0.5, y: q.y - 7 },
+                    ],
+                    '#7cab5c',
+                    1.6,
+                );
+                line(
+                    art,
+                    [
+                        { x: q.x + 2.5, y: q.y },
+                        { x: q.x + 3.5, y: q.y - 5 },
+                    ],
+                    '#5d8a4e',
+                    1.5,
+                );
+            }
+        }
+    }
+    // 협곡 바닥 먼지 얼룩
+    for (let i = 0; i < 26; i++) {
+        const t = rng() * TAU;
+        const r = Math.sqrt(rng()) * 0.78;
+        const q = p(Math.cos(t) * r * 244, Math.sin(t) * r * 126);
+        ellipse(
+            art,
+            q.x,
+            q.y,
+            14 + rng() * 26,
+            6 + rng() * 9,
+            rng() < 0.5 ? 'rgba(231, 189, 136, 0.16)' : 'rgba(80, 58, 52, 0.18)',
+        );
+    }
+    for (let i = 0; i < 175; i++) {
         const t = rng() * TAU;
         const r = Math.sqrt(rng()) * 0.84;
         const x = Math.cos(t) * r * 244;
         const y = Math.sin(t) * r * 126;
-        const size = 1 + rng() * 4;
+        const size = 1.4 + rng() * 5;
         const q = p(x, y);
         polygon(
             art,
@@ -724,38 +850,6 @@ function label(ctx, text, x, y, size, color = '#fff6db') {
     ctx.fillStyle = color;
     ctx.fillText(text, x, y);
 }
-function stoneWalls(ctx, scope) {
-    const { w, h } = scope;
-    ctx.fillStyle = '#557550';
-    ctx.fillRect(0, 0, w, h + 15);
-    const grass = ctx.createLinearGradient(0, 0, w, h);
-    grass.addColorStop(0, turf.light);
-    grass.addColorStop(1, turf.deep);
-    ctx.fillStyle = grass;
-    ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = '#60815a';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(1.5, 1.5, w - 3, h - 3);
-    for (const y of [2, h - 2]) {
-        for (let x = 8; x < w - 3; x += 19)
-            ellipse(ctx, x, y, 8, 3.7, x % 3 ? '#b6af7d' : '#a6a077');
-    }
-    for (const x of [2, w - 2]) {
-        for (let y = 8; y < h - 3; y += 17) ellipse(ctx, x, y, 4, 7, y % 3 ? '#b5ae7d' : '#9d9b70');
-    }
-}
-let marksSeed = 1729;
-function random() {
-    marksSeed = (Math.imul(marksSeed, 1664525) + 1013904223) >>> 0;
-    return marksSeed / 4294967296;
-}
-const marks = Array.from({ length: 275 }, () => ({
-    x: 15 + random() * (board.width - 30),
-    y: 18 + random() * (board.height - 36),
-    kind: random(),
-    r: 2 + random() * 4,
-}));
-
 /* ───── 암석 재질 ───── */
 const FACE_Z = 15;
 const rockCapScale = 0.44;
@@ -1082,32 +1176,235 @@ export function createMineView(canvas, touchControls) {
             paintCracks(plan.paths, map, (state.time - at) / crackGrowthMs, palette, true);
         }
     }
-    function basePaint() {
-        stoneWalls(ctx, { w: layout.worldW, h: layout.worldH });
-        const a = project({ x: 375, y: 190 }),
-            b = project({ x: 530, y: 440 });
-        ellipse(ctx, a.x, a.y, layout.turned ? 105 : 310, layout.turned ? 270 : 95, '#c4bf8059');
-        ellipse(ctx, b.x, b.y, layout.turned ? 113 : 227, layout.turned ? 220 : 123, '#e1ca8c4a');
-        for (const m of marks) {
-            const p = project(m);
-            if (m.kind < 0.48) ellipse(ctx, p.x, p.y, m.r, m.r * 0.32, '#57765044');
-            else if (m.kind < 0.88)
+    // 오프라인 지면은 방향(turned)별로 한 번만 구워 재사용한다.
+    // 잔디 얼룩·질감·보드 두께(흙 단면)와 그림자까지 베이크에 포함해 매 프레임 비용을 없앤다.
+    const offlineGrounds = new Map();
+    function bakeOfflineGround(turned) {
+        const W = turned ? board.height * tilt : board.width;
+        const H = turned ? board.width : board.height * tilt;
+        const margin = 34;
+        const density = 2;
+        const image = document.createElement('canvas');
+        image.width = Math.ceil((W + margin * 2) * density);
+        image.height = Math.ceil((H + margin * 2) * density);
+        const art = image.getContext('2d');
+        art.scale(density, density);
+        art.translate(margin, margin);
+        art.lineCap = 'round';
+        art.lineJoin = 'round';
+        const P = (x, y) => (turned ? { x: y * tilt, y: board.width - x } : { x, y: y * tilt });
+        const rng = seeded(0x9a55);
+        const rounded = (x, y, w, h, r) => {
+            art.beginPath();
+            art.moveTo(x + r, y);
+            art.arcTo(x + w, y, x + w, y + h, r);
+            art.arcTo(x + w, y + h, x, y + h, r);
+            art.arcTo(x, y + h, x, y, r);
+            art.arcTo(x, y, x + w, y, r);
+            art.closePath();
+        };
+        // 보드가 땅 위에 떠 있는 디오라마처럼 보이도록 그림자 + 흙 단면을 깐다.
+        for (const [grow, dy, alpha] of [
+            [16, 26, 0.16],
+            [8, 20, 0.2],
+            [2, 15, 0.24],
+        ]) {
+            rounded(-grow, dy - grow * 0.4, W + grow * 2, H + grow * 0.8, 26 + grow);
+            art.fillStyle = `rgba(24, 42, 30, ${alpha})`;
+            art.fill();
+        }
+        const soil = art.createLinearGradient(0, H - 6, 0, H + 16);
+        soil.addColorStop(0, '#7a5c3e');
+        soil.addColorStop(0.45, '#5d4530');
+        soil.addColorStop(1, '#40301f');
+        rounded(0, 12, W, H, 18);
+        art.fillStyle = soil;
+        art.fill();
+        for (let i = 0; i < 90; i++) {
+            const x = 8 + rng() * (W - 16);
+            const y = H + 3 + rng() * 9;
+            ellipse(
+                art,
+                x,
+                y,
+                2 + rng() * 4.5,
+                1.4 + rng() * 1.8,
+                rng() < 0.5 ? '#8a6a48' : '#4c3826',
+            );
+        }
+        line(
+            art,
+            [
+                { x: 10, y: H + 6.5 },
+                { x: W - 10, y: H + 6.5 },
+            ],
+            '#93744e66',
+            2,
+        );
+        // 잔디 베이스: 좌상단 햇살에서 우하단 그늘로.
+        const grass = art.createLinearGradient(0, 0, W * 0.85, H);
+        grass.addColorStop(0, '#bcd489');
+        grass.addColorStop(0.45, turf.light);
+        grass.addColorStop(1, '#7ea45e');
+        rounded(0, 0, W, H, 18);
+        art.fillStyle = grass;
+        art.fill();
+        art.save();
+        rounded(0, 0, W, H, 18);
+        art.clip();
+        // 큰 얼룩으로 평평한 색면을 깨고 깊이를 만든다.
+        for (let i = 0; i < 52; i++) {
+            const q = P(rng() * board.width, rng() * board.height);
+            const rx = 42 + rng() * 105;
+            const tone = rng();
+            const color =
+                tone < 0.42 ? '207, 227, 154' : tone < 0.8 ? '104, 148, 84' : '216, 201, 138';
+            const patch = art.createRadialGradient(q.x, q.y, 4, q.x, q.y, rx);
+            patch.addColorStop(0, `rgba(${color}, ${0.13 + rng() * 0.1})`);
+            patch.addColorStop(1, `rgba(${color}, 0)`);
+            art.save();
+            art.translate(q.x, q.y);
+            art.scale(1, 0.48);
+            art.translate(-q.x, -q.y);
+            art.fillStyle = patch;
+            art.beginPath();
+            art.arc(q.x, q.y, rx, 0, TAU);
+            art.fill();
+            art.restore();
+        }
+        // 중앙 광장처럼 닳은 흙빛 얼룩 (협곡·능선 사이 동선)
+        for (const [x, y, rx] of [
+            [380, 318, 150],
+            [300, 392, 96],
+            [468, 262, 88],
+            [212, 300, 74],
+        ]) {
+            const q = P(x, y);
+            const worn = art.createRadialGradient(q.x, q.y, 6, q.x, q.y, rx);
+            worn.addColorStop(0, 'rgba(201, 176, 120, 0.2)');
+            worn.addColorStop(1, 'rgba(201, 176, 120, 0)');
+            art.save();
+            art.translate(q.x, q.y);
+            art.scale(1, 0.5);
+            art.translate(-q.x, -q.y);
+            art.fillStyle = worn;
+            art.beginPath();
+            art.arc(q.x, q.y, rx, 0, TAU);
+            art.fill();
+            art.restore();
+        }
+        // 잔디 질감: 풀포기·클로버·꽃·조약돌을 월드 좌표에 뿌려 방향이 바뀌어도 같은 밀도.
+        for (let i = 0; i < 1150; i++) {
+            const q = P(10 + rng() * (board.width - 20), 12 + rng() * (board.height - 24));
+            const kind = rng();
+            if (kind < 0.52) {
+                const lean = (rng() - 0.5) * 5;
+                const tall = 5 + rng() * 5;
+                const tone = rng() < 0.5 ? '#5d8a4e' : '#7cab5c';
                 line(
-                    ctx,
+                    art,
                     [
-                        { x: p.x - 3, y: p.y - 2 },
-                        { x: p.x, y: p.y },
-                        { x: p.x + 2, y: p.y - 6 },
+                        { x: q.x - 3, y: q.y },
+                        { x: q.x - 4 + lean, y: q.y - tall * 0.8 },
                     ],
-                    '#52724b6e',
-                    1.2,
+                    tone,
+                    1.5,
                 );
-            else {
-                ellipse(ctx, p.x - 2, p.y, 2, 1.5, '#fff1c8');
-                ellipse(ctx, p.x + 2, p.y, 2, 1.5, '#fff1c8');
-                ellipse(ctx, p.x, p.y - 2, 1.5, 2, '#faedd8');
+                line(
+                    art,
+                    [
+                        { x: q.x, y: q.y },
+                        { x: q.x + lean, y: q.y - tall },
+                    ],
+                    tone,
+                    1.6,
+                );
+                line(
+                    art,
+                    [
+                        { x: q.x + 3, y: q.y },
+                        { x: q.x + 4 + lean, y: q.y - tall * 0.75 },
+                    ],
+                    tone,
+                    1.5,
+                );
+            } else if (kind < 0.72) {
+                ellipse(
+                    art,
+                    q.x,
+                    q.y,
+                    4.5 + rng() * 4,
+                    2.2 + rng() * 1.6,
+                    'rgba(84, 124, 72, 0.35)',
+                );
+            } else if (kind < 0.84) {
+                for (const [dx, dy] of [
+                    [-2.4, 0],
+                    [2.4, -0.8],
+                    [0, -2.4],
+                ])
+                    ellipse(art, q.x + dx, q.y + dy, 2, 1.6, '#6f9c5a');
+            } else if (kind < 0.93) {
+                const petal = ['#fff3cf', '#f6d98a', '#f3c6d3'][Math.floor(rng() * 3)];
+                for (const [dx, dy] of [
+                    [-2.2, 0],
+                    [2.2, 0],
+                    [0, -2.2],
+                    [0, 1.8],
+                ])
+                    ellipse(art, q.x + dx, q.y + dy, 1.8, 1.5, petal);
+                ellipse(art, q.x, q.y - 0.4, 1.4, 1.2, '#e8b64c');
+            } else {
+                ellipse(art, q.x, q.y, 3 + rng() * 3.4, 2 + rng() * 1.6, '#9aa08d');
+                ellipse(art, q.x - 1, q.y - 1.2, 1.8, 1, '#c3c8b2');
             }
         }
+        // 가장자리 안쪽 그늘로 보드 테두리에 깊이를 준다.
+        const shadeBand = (x0, y0, x1, y1, w, h) => {
+            const g = art.createLinearGradient(x0, y0, x1, y1);
+            g.addColorStop(0, 'rgba(52, 82, 52, 0.34)');
+            g.addColorStop(1, 'rgba(52, 82, 52, 0)');
+            art.fillStyle = g;
+            art.fillRect(Math.min(x0, x1), Math.min(y0, y1), w, h);
+        };
+        shadeBand(0, 0, 0, 30, W, 30);
+        shadeBand(0, H, 0, H - 34, W, 34);
+        shadeBand(0, 0, 30, 0, 30, H);
+        shadeBand(W, 0, W - 30, 0, 30, H);
+        art.restore();
+        // 테두리 돌: 크기·색이 제각각인 조약돌을 둘레에 박는다.
+        const stoneTone = ['#b6af7d', '#a6a077', '#c0b98e', '#98976f'];
+        const borderStone = (x, y, flat) => {
+            const rx = (flat ? 8.5 : 5) + rng() * 3.4;
+            const ry = (flat ? 4.6 : 7.5) + rng() * 2.4;
+            ellipse(art, x + 1.5, y + 2.5, rx, ry, 'rgba(52, 72, 48, 0.45)');
+            ellipse(art, x, y, rx, ry, stoneTone[Math.floor(rng() * stoneTone.length)], '#6d7a58');
+            ellipse(
+                art,
+                x - rx * 0.3,
+                y - ry * 0.35,
+                rx * 0.42,
+                ry * 0.4,
+                'rgba(255, 248, 220, 0.5)',
+            );
+        };
+        for (let x = 14; x < W - 6; x += 16.5) {
+            borderStone(x + (rng() - 0.5) * 4, 3 + (rng() - 0.5) * 3, true);
+            borderStone(x + (rng() - 0.5) * 4, H - 3 + (rng() - 0.5) * 3, true);
+        }
+        for (let y = 14; y < H - 6; y += 16.5) {
+            borderStone(3 + (rng() - 0.5) * 3, y + (rng() - 0.5) * 4, false);
+            borderStone(W - 3 + (rng() - 0.5) * 3, y + (rng() - 0.5) * 4, false);
+        }
+        return { image, margin, width: W + margin * 2, height: H + margin * 2 };
+    }
+    function basePaint() {
+        let ground = offlineGrounds.get(layout.turned);
+        if (!ground) {
+            ground = bakeOfflineGround(layout.turned);
+            offlineGrounds.set(layout.turned, ground);
+        }
+        ctx.drawImage(ground.image, -ground.margin, -ground.margin, ground.width, ground.height);
     }
     const groundCells = 8;
     const groundCellSize = 40;
@@ -1138,6 +1435,35 @@ export function createMineView(canvas, touchControls) {
         tileCtx.scale(tile.width / width, tile.height / height);
         tileCtx.lineCap = 'round';
         tileCtx.lineJoin = 'round';
+        // 타일마다 큰 얼룩 하나를 깔아 온라인 잔디도 평평한 색면으로 보이지 않게 한다.
+        const patchHash = hashPoint(col * 31 + 7, row * 31 + 13);
+        const patchP = project({
+            x: x0 + (patchHash % groundTileSpan),
+            y: y0 + ((patchHash >>> 9) % groundTileSpan),
+        });
+        patchP.x += groundMargin - start.x;
+        patchP.y += groundMargin - start.y;
+        const patchRx = 70 + (patchHash % 60);
+        const patch = tileCtx.createRadialGradient(
+            patchP.x,
+            patchP.y,
+            4,
+            patchP.x,
+            patchP.y,
+            patchRx,
+        );
+        const patchColor = patchHash % 3 ? '207, 227, 154' : '104, 148, 84';
+        patch.addColorStop(0, `rgba(${patchColor}, 0.16)`);
+        patch.addColorStop(1, `rgba(${patchColor}, 0)`);
+        tileCtx.save();
+        tileCtx.translate(patchP.x, patchP.y);
+        tileCtx.scale(1, 0.5);
+        tileCtx.translate(-patchP.x, -patchP.y);
+        tileCtx.fillStyle = patch;
+        tileCtx.beginPath();
+        tileCtx.arc(patchP.x, patchP.y, patchRx, 0, TAU);
+        tileCtx.fill();
+        tileCtx.restore();
         for (let dy = 0; dy < groundCells; dy++) {
             for (let dx = 0; dx < groundCells; dx++) {
                 const hash = hashPoint((col * groundCells + dx) * 5, (row * groundCells + dy) * 5);
@@ -1177,10 +1503,45 @@ export function createMineView(canvas, touchControls) {
                         '#52764b64',
                         1.2,
                     );
-                } else {
+                } else if (kind < 15) {
                     ellipse(tileCtx, p.x - 1.6, p.y, 1.7, 1.1, '#f7efc2');
                     ellipse(tileCtx, p.x + 1.6, p.y - 0.8, 1.7, 1.1, '#f7efc2');
+                    ellipse(tileCtx, p.x, p.y - 1.8, 1.5, 1.2, '#e8b64c');
+                } else {
+                    ellipse(tileCtx, p.x, p.y, 3.6, 2.2, '#9aa08d');
+                    ellipse(tileCtx, p.x - 1, p.y - 1, 1.9, 1.1, '#c3c8b2');
                 }
+                // 셀마다 풀포기를 하나 더 얹어 밀도를 올린다 (타일 캐시라 프레임 비용 없음).
+                const qx = p.x + ((hash >>> 14) % 17) - 8;
+                const qy = p.y + ((hash >>> 19) % 11) - 5;
+                const tone = hash % 2 ? '#5d8a4e8c' : '#7cab5c8c';
+                line(
+                    tileCtx,
+                    [
+                        { x: qx - 2.5, y: qy },
+                        { x: qx - 3.5, y: qy - 5 },
+                    ],
+                    tone,
+                    1.4,
+                );
+                line(
+                    tileCtx,
+                    [
+                        { x: qx, y: qy },
+                        { x: qx + 0.5, y: qy - 6.5 },
+                    ],
+                    tone,
+                    1.5,
+                );
+                line(
+                    tileCtx,
+                    [
+                        { x: qx + 2.5, y: qy },
+                        { x: qx + 3.5, y: qy - 4.5 },
+                    ],
+                    tone,
+                    1.4,
+                );
             }
         }
         const item = {
@@ -1206,10 +1567,10 @@ export function createMineView(canvas, touchControls) {
         const center = project(state.center ?? { x: bounds.width / 2, y: bounds.height / 2 });
         const range = Math.max(width, height) * 0.52;
         const grass = ctx.createRadialGradient(center.x, center.y, 30, center.x, center.y, range);
-        grass.addColorStop(0, '#a7a779');
-        grass.addColorStop(0.22, '#aabf79');
-        grass.addColorStop(0.66, '#a1c077');
-        grass.addColorStop(1, '#91b06b');
+        grass.addColorStop(0, '#b3c47e');
+        grass.addColorStop(0.22, '#aac477');
+        grass.addColorStop(0.66, '#97b96e');
+        grass.addColorStop(1, '#7ea45e');
         ctx.fillStyle = grass;
         const left = Math.max(0, u0);
         const top = Math.max(0, v0);
@@ -4013,8 +4374,9 @@ export function createMineView(canvas, touchControls) {
                 h * 0.52,
                 Math.max(w, h) * 0.72,
             );
-            ground.addColorStop(0, '#577e59');
-            ground.addColorStop(1, '#2d4a37');
+            ground.addColorStop(0, '#618c62');
+            ground.addColorStop(0.55, '#40684a');
+            ground.addColorStop(1, '#223d2e');
             ctx.fillStyle = ground;
             ctx.fillRect(0, 0, w, h);
         }
