@@ -2,7 +2,10 @@ import { createMineRoom } from '../server/room-core.js';
 import { encodeAttackInput, encodeHeldInput } from '../src/online/input-codec.js';
 import { MINE_COMPATIBILITY } from '../src/online/network-settings.js';
 import { createMineReplica } from '../src/online/replica.js';
-import { createRegionInputClient } from '../src/vendor/gamekit/region-sync.js';
+import {
+    createRegionCommandInbox,
+    createRegionInputClient,
+} from '../src/vendor/gamekit/multiplayer.js';
 
 // In-process relay harness: a real room core with fake sockets and real
 // replica sessions, pulsed manually so scenarios are deterministic and
@@ -53,21 +56,47 @@ export function createRelayHarness() {
             playerId: null,
             ticket: null,
             desyncs: [],
+            corrections: [],
+            heldFrames: [],
+            holdFrames: false,
             emotes: [],
             listeners: new Set(),
             submitHeld(x, y) {
-                return client.input?.submit(++client.sequence, encodeHeldInput(x, y));
+                const next = client.sequence + 1;
+                if (!client.session?.submitLocal(next, encodeHeldInput(x, y), client.input.submit))
+                    return false;
+                client.sequence = next;
+                return true;
             },
             submitAttack() {
-                return client.input?.submit(++client.sequence, encodeAttackInput());
+                const next = client.sequence + 1;
+                if (!client.session?.submitLocal(next, encodeAttackInput(), client.input.submit))
+                    return false;
+                client.sequence = next;
+                return true;
             },
             send(frame) {
                 client.socket.emit(JSON.stringify(frame));
             },
+            releaseFrames() {
+                client.holdFrames = false;
+                for (const bytes of client.heldFrames.splice(0)) {
+                    if (!client.inbox?.receive(bytes)) {
+                        for (const listener of client.listeners) listener(bytes);
+                    }
+                }
+            },
         };
         client.socket.onSend = (data) => {
             if (typeof data !== 'string') {
-                for (const listener of client.listeners) listener(new Uint8Array(data));
+                const bytes = new Uint8Array(data);
+                if (client.holdFrames) {
+                    client.heldFrames.push(bytes);
+                    return;
+                }
+                if (!client.inbox?.receive(bytes)) {
+                    for (const listener of client.listeners) listener(bytes);
+                }
                 return;
             }
             const message = JSON.parse(data);
@@ -78,11 +107,18 @@ export function createRelayHarness() {
                 client.session = createMineReplica({
                     playerId: client.playerId,
                     onHash: (report) => client.send({ type: 'hash', ...report }),
+                    onCorrection: (event) => client.corrections.push(event),
                 });
-                const replica = client.session.start(message);
+                const rollback = client.session.start(message);
                 client.sequence = message.sequenceBase;
+                client.inbox = createRegionCommandInbox({
+                    replica: rollback.replica,
+                    onCommand(command) {
+                        client.session.receiveAcceptedCommand(command);
+                    },
+                });
                 client.input = createRegionInputClient({
-                    replica,
+                    replica: rollback.replica,
                     localPlayerId: client.playerId,
                     observer: true,
                     transport: {
@@ -94,6 +130,9 @@ export function createRelayHarness() {
                             client.listeners.add(listener);
                             return () => client.listeners.delete(listener);
                         },
+                    },
+                    onReservation(receipt) {
+                        client.session.rejectReservation(receipt);
                     },
                     onError: (error) => {
                         client.inputError = error;
@@ -135,7 +174,7 @@ export function createRelayHarness() {
         for (let i = 0; i < times; i++) {
             nowMs += 17;
             room.pulse(1);
-            for (const client of clients) client.session?.advance();
+            for (const client of clients) client.session?.advance(nowMs);
         }
     }
 

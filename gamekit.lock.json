@@ -21,13 +21,13 @@
             "file": "input.js",
             "sha256": "984e457702884567e001bc5380ef2dbf6b5803bce851e76136abfc1af08b6f5a"
         },
+        "multiplayer": {
+            "file": "multiplayer.js",
+            "sha256": "955a4937bd4e42212b476656aa15e97b6df4a571bd8e57ede1799fd76a383c6a"
+        },
         "pwa": {
             "file": "pwa.js",
             "sha256": "02a6dfc400fcdae847b6e5dfc0ec19ecbe8144ecf77ecfe15f20981310693022"
-        },
-        "region-sync": {
-            "file": "region-sync.js",
-            "sha256": "5ac883a076f861b72804955d3b20b42a405c111daa019fad7e05922abac4458f"
         },
         "save": {
             "file": "save.js",

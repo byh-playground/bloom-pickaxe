@@ -1,8 +1,10 @@
 import {
+    MultiplayerController,
     createRegionBatchJournal,
-    createRegionInputHost,
     createRegionInputRelay,
-} from '../src/vendor/gamekit/region-sync.js';
+    encodeRegionCommands,
+    encodeRegionCommandSeal,
+} from '../src/vendor/gamekit/multiplayer.js';
 import { tickTime } from '../src/vendor/gamekit/deterministic.js';
 import { DEFAULT_EMOTES } from '../src/vendor/gamekit/emotes.js';
 import { createChannelSeats } from '../src/vendor/gamekit/game-server.js';
@@ -16,6 +18,7 @@ import {
     MINE_COMPATIBILITY,
     MINE_HASH_INTERVAL_TICKS,
     MINE_INPUT_LIMITS,
+    MINE_NETWORK_SETTINGS,
     MINE_JOIN_LEAD_TICKS,
     MINE_RESPONSE_HZ,
     MINE_SEAL_MS,
@@ -101,6 +104,9 @@ export function createMineRoom({
     const admissions = [];
     const events = [];
     const hashes = new Map(); // tick -> Map(hash -> Set(playerId))
+    const network = new MultiplayerController(MINE_NETWORK_SETTINGS);
+    const commandsToSend = [];
+    const sentOpenCommands = [];
     let host = null;
     let relay = null;
     let journal = null;
@@ -132,15 +138,40 @@ export function createMineRoom({
         for (const peer of peers.values()) if (peer.streaming) send(peer, message);
     }
 
+    // Accepted (reserved) commands stream to every replica immediately so
+    // rollback prediction can use remote inputs before the seal; the seal
+    // itself is then a compact frame because clients already hold them.
+    function flushCommands() {
+        if (!commandsToSend.length) return;
+        const bytes = encodeRegionCommands(host.group.epoch, commandsToSend);
+        for (const peer of peers.values()) {
+            if (peer.streaming && !send(peer, bytes))
+                peer.socket?.close(1011, 'Input stream unavailable');
+        }
+        for (const command of commandsToSend) sentOpenCommands.push(command);
+        commandsToSend.length = 0;
+    }
+
     function seal() {
         const { packet, bytes } = relay.publish(nextMineSealTick(host.nextTick), {
             broadcast: false,
         });
         journal.append(packet, bytes);
+        const sealBytes = encodeRegionCommandSeal(
+            packet.epoch,
+            packet.fromTick,
+            packet.toTick,
+            packet.commands.length,
+        );
         for (const peer of peers.values()) {
             if (!peer.streaming) continue;
-            if (!send(peer, bytes)) peer.socket?.close(1011, 'Input stream unavailable');
+            if (!send(peer, sealBytes)) peer.socket?.close(1011, 'Input stream unavailable');
         }
+        let remaining = 0;
+        for (const command of sentOpenCommands) {
+            if (command.tick >= packet.toTick) sentOpenCommands[remaining++] = command;
+        }
+        sentOpenCommands.length = remaining;
         const oldest = journal.oldestTick ?? host.nextTick;
         while (events.length && events[0].tick < oldest) events.shift();
         for (const tick of hashes.keys()) if (tick < oldest) hashes.delete(tick);
@@ -167,6 +198,7 @@ export function createMineRoom({
     function reset() {
         relay?.close();
         host = relay = journal = null;
+        commandsToSend.length = sentOpenCommands.length = 0;
         admissions.length = events.length = 0;
         hashes.clear();
         sealClock = 0;
@@ -253,9 +285,12 @@ export function createMineRoom({
             hostKind: 'server',
             players: [peer.id],
         };
-        host = createRegionInputHost({ group, tick: 0, options: MINE_INPUT_LIMITS });
+        host = network.createHost({ group });
         relay = createRegionInputRelay({
             host,
+            onReservedCommand(command) {
+                commandsToSend.push(command);
+            },
             onPeerError(_error, id) {
                 const p = [...peers.values()].find((item) => item.id === id);
                 p?.socket?.close(1011, 'Input relay error');
@@ -354,6 +389,15 @@ export function createMineRoom({
                 peer.socket?.close(1011, 'Input stream unavailable');
                 return;
             }
+        }
+        // Commands accepted but not yet sealed: the joiner's rollback
+        // prediction needs them just like everyone else's.
+        if (
+            sentOpenCommands.length &&
+            !send(peer, encodeRegionCommands(host.group.epoch, sentOpenCommands))
+        ) {
+            peer.socket?.close(1011, 'Input stream unavailable');
+            return;
         }
         peer.streaming = true;
     }
@@ -612,6 +656,7 @@ export function createMineRoom({
             for (const peer of peers.values()) {
                 if (peer.streaming && peer.activation <= host.nextTick) attach(peer);
             }
+            flushCommands();
             for (let i = 0; i < due; i++) {
                 sealClock = responseTime.every(sealClock, MINE_SEAL_MS, seal);
             }

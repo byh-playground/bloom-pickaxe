@@ -1,16 +1,23 @@
-import { createRegionInputClient } from '../vendor/gamekit/region-sync.js';
-import { classifyChannelClose } from '../vendor/gamekit/transport.js';
+import {
+    createRegionCommandInbox,
+    createRegionInputClient,
+    REGION_COMMAND_FRAME,
+    REGION_WIDE_COMMAND_FRAME,
+} from '../vendor/gamekit/multiplayer.js';
+import { classifyChannelClose, createWorkerWebSocket } from '../vendor/gamekit/transport.js';
 import { encodeAttackInput, encodeHeldInput } from './input-codec.js';
 import { MINE_TICK_RATE } from './network-settings.js';
 import { createMineReplica } from './replica.js';
-import { createMovementPrediction } from './prediction.js';
 
 // Snapshot playback: interpolate between confirmed world states on a
 // jitter-absorbing clock, extrapolating briefly when packets stall. Used
 // for online state and for the offline world alike so both render through
 // the same smoothing path.
 
-const playbackDelayMs = 100;
+// One tick of render interpolation over the predicted head. The rollback
+// replica already runs ahead of the seal, so the old 100 ms confirmed-tick
+// playback delay would only add back the latency prediction removed.
+const playbackDelayMs = 34;
 const maximumSnapshots = 12;
 const maximumDelayMs = 320;
 const maxExtrapolationMs = 100;
@@ -211,8 +218,10 @@ export function createPlayback(delayMs = playbackDelayMs, metrics) {
 //
 // The server never simulates: this client runs the same deterministic
 // world as every other replica from the channel seed and the sealed input
-// batches, rendering confirmed ticks through the playback interpolation
-// above plus local movement prediction. Close codes follow GameKit
+// batches, predicting ahead of the seal with GameKit star-command
+// rollback so local input applies on the next frame. Rendering reads the
+// predicted head through the short playback interpolation above. Close
+// codes follow GameKit
 // CHANNEL_JOIN_CLOSE_CODES: 4409 version mismatch, 4410 invalid session,
 // 1013 retry later (full / backpressure / checkpoint too old).
 //
@@ -287,7 +296,10 @@ export function createOnlineClient({
     let lastHeldBytes = null;
     let lastHeldAt = -Infinity;
     let heldAxes = { x: 0, y: 0 };
-    let prediction = null;
+    let inbox = null;
+    let retryHeld = false;
+    let lastHeldSequence = -1;
+    let lastHeldAttempt = -1;
     let displayedPlayer;
     let miningTransition;
     let attackPreview;
@@ -355,19 +367,40 @@ export function createOnlineClient({
         lastPushedTick = -1;
         state = null;
         playback = createPlayback(playbackDelayMs, metrics);
-        prediction?.dispose();
-        prediction = createMovementPrediction(MINE_TICK_RATE);
+        retryHeld = false;
         session?.dispose();
         session = createMineReplica({
             playerId,
             onHash: (report) => {
                 pendingHash = report;
             },
+            onCorrection: () => {
+                // Rollback moved the predicted head; drop stale display
+                // state so the next snapshot re-anchors rendering.
+                displayedPlayer = undefined;
+                miningTransition = undefined;
+                attackPreview = undefined;
+                playback = createPlayback(playbackDelayMs, metrics);
+                lastPushedTick = -1;
+            },
         });
-        const replica = session.start(message);
         const connection = socket;
+        const rollback = session.start(message, {
+            pollAcceptedCommands: connection.pollEarlyFrames
+                ? (accept) =>
+                      connection.pollEarlyFrames((buffer) =>
+                          inbox.receiveCommands(new Uint8Array(buffer), accept),
+                      )
+                : undefined,
+        });
+        inbox = createRegionCommandInbox({
+            replica: rollback.replica,
+            onCommand(command) {
+                session.receiveAcceptedCommand(command);
+            },
+        });
         input = createRegionInputClient({
-            replica,
+            replica: rollback.replica,
             localPlayerId: playerId,
             observer: true,
             transport: {
@@ -382,18 +415,26 @@ export function createOnlineClient({
                     return () => inputListeners.delete(listener);
                 },
             },
+            onReservation(receipt) {
+                if (receipt.status === 'disabled') {
+                    connection.close(1012, 'Reservation unsupported');
+                    return;
+                }
+                session.rejectReservation(receipt);
+                if (receipt.sequence === lastHeldSequence && receipt.status !== 'accepted')
+                    retryHeld = true;
+            },
             onError: () => connection.close(1012, 'Input continuity lost'),
         });
     }
 
     function pushSnapshot(now) {
         if (!session) return;
-        if (session.tick - lastPushedTick < 2 && state) return;
+        if (session.tick === lastPushedTick && state) return;
         const snapshot = session.snapshot();
         if (!snapshot) return;
         lastPushedTick = session.tick;
         state = snapshot;
-        prediction?.reconcile({ ...snapshot, ackSeq: sequence }, now);
         playback.push(snapshot, now);
         if (phase !== 'online' && session.ready) {
             attempt = 0;
@@ -481,7 +522,10 @@ export function createOnlineClient({
 
         let connection;
         try {
-            connection = new WebSocket(url);
+            connection =
+                createWorkerWebSocket(url, {
+                    mirrorKinds: [REGION_COMMAND_FRAME, REGION_WIDE_COMMAND_FRAME],
+                }) ?? new WebSocket(url);
         } catch {
             scheduleReconnect('unreachable');
             return;
@@ -507,7 +551,11 @@ export function createOnlineClient({
             if (typeof data !== 'string') {
                 const bytes = new Uint8Array(data);
                 try {
-                    for (const listener of inputListeners) listener(bytes);
+                    // Command/seal frames go to the rollback inbox; anything
+                    // else (reservation receipts) goes to the input client.
+                    if (!inbox?.receive(bytes)) {
+                        for (const listener of inputListeners) listener(bytes);
+                    }
                 } catch {
                     connection.close(1012, 'Input continuity lost');
                 }
@@ -567,8 +615,16 @@ export function createOnlineClient({
     }
 
     function submit(payload) {
-        if (!input || phase !== 'online') return false;
-        return input.submit(++sequence, payload);
+        if (!input || !session || phase !== 'online') return false;
+        const next = sequence + 1;
+        if (!session.submitLocal(next, payload, input.submit)) return false;
+        sequence = next;
+        if (payload.length > 1) {
+            lastHeldSequence = next;
+            retryHeld = false;
+            lastHeldAttempt = session.sealedThrough;
+        }
+        return true;
     }
 
     return {
@@ -639,7 +695,6 @@ export function createOnlineClient({
                 if (!submit(encodeAttackInput())) return false;
                 previewAttack(performance.now());
             }
-            prediction?.record(sequence, heldAxes, performance.now());
             return true;
         },
         sendEmote(id) {
@@ -653,9 +708,19 @@ export function createOnlineClient({
         sample(now) {
             if (session) {
                 try {
-                    session.advance();
+                    session.advance(now);
                 } catch {
                     socket?.close(1012, 'Sync error');
+                }
+                if (retryHeld && phase === 'online' && session.sealedThrough > lastHeldAttempt) {
+                    retryHeld = false;
+                    lastHeldBytes = null;
+                    // Resubmit the held axes under a fresh sequence.
+                    const held = encodeHeldInput(heldAxes.x, heldAxes.y);
+                    if (submit(held)) {
+                        lastHeldBytes = held;
+                        lastHeldAt = now;
+                    }
                 }
                 if (pendingHash && socket?.readyState === WebSocket.OPEN) {
                     socket.send(JSON.stringify({ type: 'hash', ...pendingHash }));
@@ -670,10 +735,9 @@ export function createOnlineClient({
                 displayedPlayer = undefined;
                 miningTransition = undefined;
             }
-            const canPredict =
-                prediction &&
-                scene.player.hp !== 0 &&
-                scene.player.spawnRevision === state?.player.spawnRevision;
+            // The local body renders from the predicted head, not the
+            // interpolated playback scene (soulmori does the same).
+            const canPredict = state && scene.player.spawnRevision === state.player.spawnRevision;
             const swing = scene.swing?.rockUid ? scene.swing : state?.swing;
             const finisher = (mark) =>
                 mark.kind === 'finisher' &&
@@ -683,7 +747,7 @@ export function createOnlineClient({
                 scene.marks.findLast(finisher)?.at ??
                 state?.marks.findLast(finisher)?.at ??
                 (swing?.rockUid ? swing.contactAt : undefined);
-            let pose = scene.player;
+            let pose = canPredict ? state.player : scene.player;
             if (canPredict && contactAt !== undefined) {
                 miningTransition ??= {
                     at: scene.time,
@@ -700,12 +764,7 @@ export function createOnlineClient({
                     };
                 }
             } else {
-                if (canPredict && miningTransition) prediction.continueFrom(displayedPlayer, now);
                 miningTransition = undefined;
-                if (canPredict) {
-                    const predicted = prediction.sample(now);
-                    if (predicted) pose = { ...pose, ...predicted };
-                }
             }
             displayedPlayer = Object.assign(displayedPlayer ?? {}, pose);
             for (const [player, bubble] of emoteBubbles)
