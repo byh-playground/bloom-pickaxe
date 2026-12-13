@@ -40,3 +40,5 @@ npm run check:worker   # Worker 번들 dry-run (자격증명 불필요)
 RELAY_HEALTH_URL=https://bloom-pickaxe.byh-playground.workers.dev/health npm run smoke:relay
 npm run serve:multiplayer   # 로컬 서버 + 클라이언트
 ```
+
+Pages 게시 실패 시: Worker만 새 버전이 되고 사이트가 옛 버전으로 남으면 엄격 버전 일치 계약 때문에 온라인 입장이 막힌다. 워크플로를 재실행하거나 문서 커밋으로 재배포를 트리거해 사이트·서버 버전을 맞춘다.
