@@ -1,13 +1,15 @@
-// Mine input command payloads: three bytes, held movement and attack edge
-// kept apart like the soulmori raid input.
+// Mine input command payloads: three bytes, held movement and dash edge
+// kept apart like the soulmori raid input. The wire format is unchanged
+// from the attack-button era (protocol pickaxe-mine-3): mining is now
+// automatic from the held axes, so the edge byte means "dash".
 //
 //   byte 0: x axis, centre 128, scale 127
 //   byte 1: y axis, centre 128, scale 127
-//   byte 2: 0 = held movement state, 1 = attack edge (one-shot)
+//   byte 2: 0 = held movement state, 1 = dash edge (one-shot)
 //
 // A held command replaces the player's movement axes from its execution
-// tick until the next held command; clients only submit on change. An
-// attack command is a single swing request applied at its execution tick
+// tick until the next held command; clients only submit on change. A
+// dash command is a single dash request applied at its execution tick
 // and is never retried or moved to another tick. Quantising the axes here
 // is what makes every replica apply bit-identical inputs.
 
@@ -24,15 +26,15 @@ export function encodeHeldInput(x, y) {
     return Uint8Array.of(quantise(x), quantise(y), 0);
 }
 
-export function encodeAttackInput() {
+export function encodeDashInput() {
     return Uint8Array.of(CENTRE, CENTRE, 1);
 }
 
 export function decodeInputCommand(payload) {
     if (!payload || payload.length !== 3) return null;
-    if (payload[2] === 1) return { attack: true };
+    if (payload[2] === 1) return { dash: true };
     if (payload[2] !== 0) return null;
-    return { x: dequantise(payload[0]), y: dequantise(payload[1]), attack: false };
+    return { x: dequantise(payload[0]), y: dequantise(payload[1]), dash: false };
 }
 
 export const NEUTRAL_HELD = Object.freeze({ x: 0, y: 0 });

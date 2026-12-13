@@ -21,6 +21,11 @@ export function createSound() {
     // Dedupe by deterministic eventId, not object identity: rollback
     // resimulation recreates mark objects for the same event.
     const heard = createPresentationGate();
+    let collectStreak = 0;
+    let lastCollectAt = -Infinity;
+    let lastPrimedTickAt = -Infinity;
+    const reducedMotion =
+        typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)');
 
     function ensure() {
         if (!enabled) return null;
@@ -53,6 +58,7 @@ export function createSound() {
             }
         }
         const strength = mark.strength ?? 0.75;
+        const tierPitch = 1 + (mark.combo ? Math.min(mark.combo, 10) * 0.05 : 0);
         const hard = mark.kind === 'clink';
         const rock = mark.kind === 'cut' || mark.kind === 'split' || mark.kind === 'finisher';
         const split = mark.kind === 'split';
@@ -63,7 +69,8 @@ export function createSound() {
         grit.buffer = impactNoise;
         grit.playbackRate.value = hard ? 1.45 : 1;
         band.type = 'bandpass';
-        band.frequency.value = air ? 820 : hard ? 2850 : split ? 1160 : rock ? 1680 : 690;
+        band.frequency.value =
+            (air ? 820 : hard ? 2850 : split ? 1160 : rock ? 1680 : 690) * tierPitch;
         band.Q.value = hard ? 2.7 : 0.8;
         crack.gain.setValueAtTime(strength * (air ? 0.07 : hard ? 0.2 : 0.25), now);
         crack.gain.exponentialRampToValueAtTime(0.001, now + (hard ? 0.035 : 0.09));
@@ -79,7 +86,7 @@ export function createSound() {
         const thump = sound.createOscillator();
         const volume = sound.createGain();
         thump.type = hard ? 'triangle' : 'sine';
-        thump.frequency.setValueAtTime(hard ? 465 : rock ? 145 : 105, now);
+        thump.frequency.setValueAtTime((hard ? 465 : rock ? 145 : 105) * tierPitch, now);
         thump.frequency.exponentialRampToValueAtTime(hard ? 245 : 45, now + 0.075);
         volume.gain.setValueAtTime(hard ? 0.035 : strength * 0.17, now);
         volume.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
@@ -133,7 +140,7 @@ export function createSound() {
         toggle() {
             return this.setEnabled(!enabled);
         },
-        // Call from any user gesture (start buttons, attack, stick) so the
+        // Call from any user gesture (start buttons, dash, stick) so the
         // context unlocks before the first impact needs it.
         unlock() {
             ensure();
@@ -143,6 +150,15 @@ export function createSound() {
         },
         playMarks(state, { nearRadius = Infinity } = {}) {
             if (!enabled || context?.state !== 'running') return;
+            // A primed target ticks softly so the dash moment is audible.
+            if (
+                state.target?.primed &&
+                state.time - lastPrimedTickAt >= 480 &&
+                state.time >= (state.dash?.readyAt ?? 0)
+            ) {
+                lastPrimedTickAt = state.time;
+                tone(1560, { duration: 0.05, gain: 0.028, slide: 1 });
+            }
             for (const mark of state.marks) {
                 if (state.time < mark.at) continue;
                 // Claim before the near-radius check: a far event is
@@ -156,6 +172,18 @@ export function createSound() {
                 )
                     continue;
                 const now = context.currentTime;
+                const mine =
+                    mark.playerId === state.player.id || mark.attackerId === state.player.id;
+                if (mine && !reducedMotion?.matches && navigator.vibrate) {
+                    if (mark.kind === 'finisher') navigator.vibrate(35);
+                    else if (mark.kind === 'split' && mark.chained) navigator.vibrate([25, 35, 25]);
+                    else if (mark.kind === 'hurt') navigator.vibrate(60);
+                    else if (mark.kind === 'dash') navigator.vibrate(12);
+                }
+                if (mark.kind === 'dash') {
+                    if (mine) tone(320, { duration: 0.14, gain: 0.05, slide: 2.1 });
+                    continue;
+                }
                 if (
                     mark.kind === 'swing' ||
                     mark.kind === 'cut' ||
@@ -173,8 +201,13 @@ export function createSound() {
                     strike(mark, now);
                     continue;
                 }
-                if (mark.kind === 'collect') tone(705);
-                else if (mark.kind === 'upgrade') {
+                if (mark.kind === 'collect') {
+                    // Staircase pitch: rapid pickups climb a scale.
+                    collectStreak =
+                        state.time - lastCollectAt < 900 ? Math.min(collectStreak + 1, 12) : 0;
+                    lastCollectAt = state.time;
+                    tone(620 * 2 ** (collectStreak / 12), { gain: 0.085 });
+                } else if (mark.kind === 'upgrade') {
                     tone(660, { gain: 0.09 });
                     tone(880, { at: 0.07, gain: 0.09 });
                     tone(1180, { at: 0.14, duration: 0.18, gain: 0.1 });

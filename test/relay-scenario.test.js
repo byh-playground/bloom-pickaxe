@@ -15,7 +15,7 @@ test('인풋 릴레이: 두 복제본이 같은 해시로 동기화된다', () =
 
     a.submitHeld(1, 0);
     b.submitHeld(0, 1);
-    b.submitAttack();
+    b.submitDash();
     pulse(300);
     assert.equal(a.session.confirmedTick, b.session.confirmedTick);
     assert.equal(a.session.checkpoint().snapshot, b.session.checkpoint().snapshot);

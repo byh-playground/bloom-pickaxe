@@ -17,16 +17,24 @@ export const onlineBoard = onlineSize;
 export const tickRate = 30;
 export const tickMs = 1000 / tickRate;
 export const clockToleranceMs = 1e-6;
-const attackReach = 72;
+// Game-feel round (v1.2.0): movement is mining, dash is the finisher.
+// The auto-swing primes a rock with a crack; dashing (or pushing) into a
+// primed rock rams it into its neighbours for the full harvest and chain.
+// The wire input is unchanged: the old attack edge byte now means "dash".
+const swingReach = 80;
 export const walkSpeed = 235;
 const ramRunUp = 24;
 const ramSpeed = 170;
 const ramRecoilMs = 150;
-const ramRollMs = 250;
 const chainBeatMs = 75;
 const shardLandingMs = 310;
 const shardClaimMs = 900;
-const shardPickupReach = 58;
+const shardMagnetReach = 120;
+const shardCollectReach = 36;
+const dashSpeed = 520;
+const dashDurationMs = 180;
+const dashInvulnMs = 200;
+const comboWindowMs = 2000;
 export function walkDelta(x, y, dt) {
     const distance = (walkSpeed * dt) / Math.max(1, Math.hypot(x, y));
     return { x: x * distance, y: y * distance };
@@ -35,19 +43,20 @@ export function secondsAfterHitstop(time, stepSeconds, hitstopUntil = 0) {
     // A step crossing the deadline spends only its remaining time on movement.
     return Math.min(stepSeconds, Math.max(0, (time - hitstopUntil) / 1000));
 }
-const emptyDash = { charges: 0, nextChargeAt: 0, until: 0, direction: null };
 const playerRadius = 13;
 const chipSpanLimit = 52;
 const debrisLifetimeMs = 1200;
 const dropLifetimeMs = 60000;
 const minRockCutArea = 160;
 export const crackGrowthMs = 100;
+// Shell colours carry the ore tint on the rock body itself, so the tier
+// reads at a glance instead of every rock looking grey.
 const oreTypes = [
     ['stone', '돌', '#a8aaa2', '#e8e9dc', '#545954', '#97988d'],
-    ['copper', '구리', '#ce8742', '#ffcf76', '#784535', '#9b8e7f'],
-    ['iron', '철', '#8ca3bc', '#d2e5f5', '#455b72', '#78818a'],
-    ['gold', '금', '#eab644', '#fff2a5', '#845e30', '#978062'],
-    ['diamond', '다이아', '#46cbb7', '#c5fff4', '#2b766c', '#74928b'],
+    ['copper', '구리', '#ce8742', '#ffcf76', '#784535', '#b07a4e'],
+    ['iron', '철', '#8ca3bc', '#d2e5f5', '#455b72', '#6f87a3'],
+    ['gold', '금', '#eab644', '#fff2a5', '#845e30', '#c19a4b'],
+    ['diamond', '다이아', '#46cbb7', '#c5fff4', '#2b766c', '#4fae9d'],
 ];
 export const minerals = Object.fromEntries(
     oreTypes.map(([id, name, color, light, dark, shell], tier) => [
@@ -55,19 +64,33 @@ export const minerals = Object.fromEntries(
         { name, color, light, dark, shell, tier },
     ]),
 );
+// Every grade is felt, not just a new colour: swings quicken, the dash
+// recharges sooner, and a rammed rock rolls farther into its neighbours.
+const pickaxeStats = [
+    { swingMs: 380, dashCooldownMs: 850, ramRollMs: 450 },
+    { swingMs: 356, dashCooldownMs: 800, ramRollMs: 475 },
+    { swingMs: 332, dashCooldownMs: 750, ramRollMs: 500 },
+    { swingMs: 308, dashCooldownMs: 700, ramRollMs: 525 },
+    { swingMs: 284, dashCooldownMs: 650, ramRollMs: 550 },
+    { swingMs: 260, dashCooldownMs: 600, ramRollMs: 575 },
+];
 export const pickaxes = [
-    { name: '나무 곡괭이', color: '#b9875f' },
+    { name: '나무 곡괭이', color: '#b9875f', ...pickaxeStats[0] },
     ...oreTypes.map(([id, name, color], tier) => ({
         name: name + ' 곡괭이',
         color,
         ore: id,
+        ...pickaxeStats[tier + 1],
         recipe: Object.fromEntries(
             oreTypes.slice(0, tier + 1).map(([ore], index) => [ore, index === tier ? 50 : 15]),
         ),
     })),
 ];
 const contours = ['round', 'copper', 'iron', 'spire', 'ridge'];
-const respawnMs = 5500;
+// Lode/guardian veins rest 25 s so a cluster is an event, not a faucet;
+// plain rocks return in 15 s so a shared channel does not starve.
+const respawnMs = 15000;
+const lodeRespawnMs = 25000;
 const playerRespawnMs = 1150;
 const bossRespawnMs = 24000;
 const bossPlateCount = 5;
@@ -98,11 +121,12 @@ const tutorialWarnMs = 1000;
 const recoverMs = 650;
 const impactDrag = 7.5;
 const swingWindupMs = 50;
-const miningHitstopMs = 50;
-const finisherHitstopMs = 160;
+// Auto-swings land every ~380 ms, so their hitstop is a tap, not a stall;
+// the finisher keeps the long freeze that sells the break.
+const miningHitstopMs = 35;
+const finisherHitstopMs = 130;
 const finisherRecoilMs = 120;
 const finisherRecoilSpeed = 320;
-const attackBufferMs = 450;
 const swingTotalMs = 245;
 const impulseLimit = 390;
 const starter = { x: 221, y: 477 };
@@ -436,9 +460,9 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
     // Presentation-event ordinals within the current tick; see mark().
     const markOrdinals = new Map();
     const rng = oreRng(seed);
-    const physics = createMinePhysics(online);
-    const keys = Object.keys(minerals);
     const bounds = online ? onlineBoard : board;
+    const physics = createMinePhysics(online, bounds);
+    const keys = Object.keys(minerals);
     const center = online ? worldCenter : { x: bounds.width / 2, y: bounds.height / 2 };
     const expedition = createExpedition(worldSector, center, online);
     const entry = online ? onlineStarter : starter;
@@ -488,6 +512,9 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             respawnAt: null,
             spawnRevision: 0,
             ramRecoverUntil: 0,
+            dashUntil: 0,
+            dashDirX: 0,
+            dashDirY: 0,
         };
         const session = {
             id,
@@ -497,12 +524,27 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             breaking: null,
             swing: null,
             bag: Object.fromEntries(oreTypes.map(([key]) => [key, 0])),
-            stats: { cuts: 0, pickups: 0, upgrades: 0, kills: 0, hitsTaken: 0 },
+            stats: {
+                cuts: 0,
+                pickups: 0,
+                upgrades: 0,
+                kills: 0,
+                hitsTaken: 0,
+                score: 0,
+                combo: 0,
+                bestCombo: 0,
+            },
             message: '',
-            pending: null,
+            pendingDash: false,
             moving: false,
             ramTravel: 0,
             ramHeading: null,
+            inputX: 0,
+            inputY: 0,
+            nextSwingAt: 0,
+            dashReadyAt: 0,
+            invulnUntil: 0,
+            comboUntil: 0,
         };
         participants.set(id, session);
         ranking = null;
@@ -582,8 +624,14 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         const rock = resetRock({
             uid: ++nextId,
             id: keys[tier],
-            x: slot.x + (slot.guaranteed === 0 || slot.boss ? 0 : (random() - 0.5) * 16),
-            y: slot.y + (slot.guaranteed === 0 || slot.boss ? 0 : (random() - 0.5) * 16),
+            // Anchored cluster members spawn exactly on their slot so the
+            // designed surface gaps (and chain geometry) hold.
+            x:
+                slot.x +
+                (slot.guaranteed === 0 || slot.boss || slot.anchor ? 0 : (random() - 0.5) * 16),
+            y:
+                slot.y +
+                (slot.guaranteed === 0 || slot.boss || slot.anchor ? 0 : (random() - 0.5) * 16),
             r: slot.boss ? 78 : slot.guardian ? 52 : 39 + tier * 2 + random() * 5,
             lode: slot.lode,
             guardian: slot.guardian,
@@ -598,13 +646,17 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             chargeDir: null,
             chargeDistance: slot.boss || slot.guardian ? 125 : slot.guaranteed === 0 ? 68 : 96,
             chargeLeft: 0,
+            // A tier costs 50 of its ore: at 8 per plain rock and 11 per
+            // lode rock that is 5-7 breaks of deliberate mining, not two.
             remainingYield:
                 slot.yield ??
                 (slot.boss
                     ? pickaxes.at(-1).recipe.diamond
                     : slot.guardian
-                      ? 35
-                      : (slot.tutorial || slot.lode ? 25 : 12) + tier),
+                      ? 20
+                      : slot.tutorial || slot.lode
+                        ? 11
+                        : 8),
             boss: Boolean(slot.boss),
             bossPlates: slot.boss ? bossPlateCount : undefined,
             exposedUntilMs: slot.boss ? 0 : undefined,
@@ -758,38 +810,69 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         const edge = rotate(closestOnPath(local, actor.shape, true), actor.angle);
         return { x: actor.x + edge.x, y: actor.y + edge.y };
     }
-    function closestTarget(session, actors, eligible) {
-        let nearest = null;
-        let best = attackReach;
-        for (const actor of actors) {
-            if (
-                !eligible(actor) ||
-                distance(session.player, actor) > best + (actor.r ?? actor.radius) * 1.8
-            )
-                continue;
-            const spot = targetSpot(session, actor);
-            if (!spot) continue;
+    // Auto-aim for the auto-swing. Only mineable rocks qualify (never a
+    // higher tier, never an already-primed rock: primed rocks are dash
+    // food). Among candidates the swing prefers ore the next recipe still
+    // needs, then the nearest surface. The boss only counts while its
+    // weak point is exposed, so standing in range auto-swings the opening
+    // and dashing in also strikes it (see dashPlayer).
+    function recipeNeed(session, ore) {
+        const need = pickaxes[session.level + 1]?.recipe[ore];
+        return need !== undefined && session.bag[ore] < need;
+    }
+    function facingGate(session, spot) {
+        const { inputX, inputY, player } = session;
+        if (Math.hypot(inputX, inputY) < 0.2) return true;
+        const heading = unit(inputX, inputY);
+        const toward = unit(spot.x - player.x, spot.y - player.y);
+        // Sideways strafing still mines; heading away stops the swing.
+        return dot(heading, toward) >= -0.25;
+    }
+    function autoTarget(session) {
+        let best = null;
+        for (const rock of state.rocks) {
+            if (rock.ram || finishers.has(rock) || rock.primed) continue;
+            if (session.level < minerals[rock.id].tier) continue;
+            if (rock.boss && state.time >= rock.exposedUntilMs) continue;
+            // Wedged inside a rock: escape first, mine after. Auto-swing
+            // hitstop/ram recoil would otherwise fight the depenetration.
+            if (distance(session.player, rock) < rock.r * 0.8) continue;
+            if (distance(session.player, rock) > swingReach + rock.r * 1.8) continue;
+            const spot = targetSpot(session, rock);
             const reach = distance(session.player, spot);
-            if (reach > best || (nearest && reach === best)) continue;
-            nearest = { actor, spot };
-            best = reach;
+            if (reach > swingReach || !facingGate(session, spot)) continue;
+            const needed = recipeNeed(session, rock.id) ? 0 : 1;
+            if (!best || needed < best.needed || (needed === best.needed && reach < best.reach))
+                best = { actor: rock, spot, needed, reach };
         }
-        return nearest;
+        return best && { actor: best.actor, spot: best.spot };
+    }
+    // A primed rock in dash range is the display target when nothing is
+    // auto-swingable, so the ring, label, and "dash!" prompt point at it.
+    function primedTarget(session) {
+        let best = null;
+        for (const rock of state.rocks) {
+            if (!rock.primed || rock.ram || finishers.has(rock)) continue;
+            if (distance(session.player, rock) < rock.r * 0.8) continue;
+            if (session.level < minerals[rock.id].tier) continue;
+            const spot = targetSpot(session, rock);
+            const reach = distance(session.player, spot);
+            if (reach > 170 || (best && reach >= best.reach)) continue;
+            best = { actor: rock, spot, reach, primed: true };
+        }
+        return best && { actor: best.actor, spot: best.spot, primed: true };
     }
     function nearestTarget(session) {
-        return (
-            closestTarget(session, state.rocks, (rock) => !rock.ram && !finishers.has(rock)) ??
-            closestTarget(session, state.shards, (shard) => shard.breakable && shard.z <= 18)
-        );
+        return autoTarget(session) ?? primedTarget(session);
     }
     function impactMass(actor) {
         if (!actor.polygon) return 1;
         return clamp(area(actor.polygon) / (Math.PI * 35 ** 2), 0.57, 2.8);
     }
-    function kick(actor, direction, speed, strength) {
+    function kick(actor, direction, speed, strength, cap = impulseLimit) {
         const x = (actor.kickX ?? 0) + direction.x * speed;
         const y = (actor.kickY ?? 0) + direction.y * speed;
-        const limit = Math.min(1, impulseLimit / (Math.hypot(x, y) || 1));
+        const limit = Math.min(1, cap / (Math.hypot(x, y) || 1));
         actor.kickX = x * limit;
         actor.kickY = y * limit;
         actor.impact = { at: state.time, x: direction.x, y: direction.y, strength };
@@ -910,7 +993,9 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             vx -= 1.16 * inward * hit.nx;
             vy -= 1.16 * inward * hit.ny;
         }
-        const drag = Math.exp(-impactDrag * dt);
+        // A rammed rock keeps rolling: with the gentler drag it travels
+        // 110-140 px, enough to reach the next rock in a cluster.
+        const drag = Math.exp(-(actor.ram ? 2.2 : impactDrag) * dt);
         actor.kickX = vx * drag;
         actor.kickY = vy * drag;
     }
@@ -952,12 +1037,18 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             const separated = Boolean(action.plan.loose || action.plan.parts);
             const strength = separated ? 1.05 : 0.68;
             const plan =
-                (target.slot?.tutorial || target.lode) && target.primed
+                !action.emergency && (target.slot?.tutorial || target.lode) && target.primed
                     ? planShatter(target, direction)
                     : separated
                       ? action.plan
                       : (target.primed?.plan ?? action.plan);
-            if (target.polygon && target.primed && plan.parts && !plan.base.length) {
+            if (
+                !action.emergency &&
+                target.polygon &&
+                target.primed &&
+                plan.parts &&
+                !plan.base.length
+            ) {
                 session.swing.holdUntil = beginFinisher(session, { ...action, plan, direction });
                 session.swing.endsAt += finisherHitstopMs;
                 return;
@@ -1113,7 +1204,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             impact: null,
         });
         physics.sync(player);
-        session.pending = null;
+        session.pendingDash = false;
         session.swing = null;
         session.breaking = null;
         session.ramTravel = 0;
@@ -1210,8 +1301,15 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         const parts = pieces
             .flatMap((piece) => breakOversizedChip(piece))
             .sort((a, b) => area(b) - area(a));
-        parts.forEach((part, i) => {
-            const reward = i === 0 ? amount : 0;
+        // The harvest is split over 3-5 collectible shards (same total),
+        // so collecting is a little fountain of pickups, not one lump.
+        const shardCount = amount >= 3 ? Math.min(5, amount) : Math.max(0, amount);
+        const share = shardCount ? Math.floor(amount / shardCount) : 0;
+        const extra = shardCount ? amount % shardCount : 0;
+        const total = Math.max(parts.length, shardCount);
+        for (let i = 0; i < total; i++) {
+            const part = parts[i % parts.length];
+            const reward = i < shardCount ? share + (i < extra ? 1 : 0) : 0;
             chip(
                 source,
                 part,
@@ -1221,10 +1319,11 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                 canBreak && reward > 0 && area(part) >= minRockCutArea,
                 claim,
             );
-        });
+        }
     }
     function applyFracture(session, action, finisherAt) {
         const { target, local, plan: result, direction, shape, prepare, claimed, chained } = action;
+        const emergency = Boolean(action.emergency);
         const activeTargets = target.polygon ? state.rocks : state.shards;
         const active = activeTargets.includes(target);
         const sector = target.polygon && online ? chunks.get(target.slot.chunk) : null;
@@ -1236,6 +1335,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             !finalizing &&
             !prepare &&
             !chained &&
+            !emergency &&
             target.polygon &&
             result.parts &&
             !result.base.length
@@ -1258,7 +1358,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             target.geometryRevision++;
             session.message = target.lode
                 ? '금이 갔어요. 돌진을 피해서 옆 광물과 부딪치게 해 보세요.'
-                : name + '에 금이 갔어요. 몸으로 밀거나 곡괭이로 한 번 더 치세요.';
+                : name + '에 금이 갔어요. 대시로 밀어붙이면 전량 수확 + 연쇄 파쇄!';
             return;
         }
         if (target.polygon && !result.parts && !result.loose) {
@@ -1268,13 +1368,20 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             return;
         }
         const firstShardId = nextId + 1;
+        let harvestAmount = 0;
+        let brokeRock = false;
         if (target.polygon) {
             target.primed = null;
             target.ram = null;
             const pieces = result.parts ?? [result.loose];
-            const amount = result.base.length
-                ? Math.min(2, Math.max(0, target.remainingYield - 4))
-                : target.remainingYield;
+            // Emergency pickaxe hits on a primed rock only chip off 2;
+            // the full remaining yield is reserved for ram/chain breaks.
+            const amount = emergency
+                ? Math.min(2, target.remainingYield)
+                : result.base.length
+                  ? Math.min(2, Math.max(0, target.remainingYield - 4))
+                  : target.remainingYield;
+            harvestAmount = amount;
             target.remainingYield -= amount;
             const push = unit(
                 result.direction.x + direction.x * 0.42,
@@ -1298,7 +1405,13 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                     (crack) => !crack.armed && inPolygon(result.base, crack.origin),
                 );
                 target.geometryRevision++;
+            } else if (emergency && target.remainingYield > 0) {
+                // The rock survives an emergency chip with its crack spent;
+                // it must be primed again (or dashed) for the rest.
+                target.cracks = target.cracks.filter((crack) => !crack.armed);
+                target.geometryRevision++;
             } else {
+                brokeRock = true;
                 state.rocks = state.rocks.filter((rock) => rock !== target);
                 if (active) physics.remove(target);
                 if (sector) sector.splice(sector.indexOf(target), 1);
@@ -1307,7 +1420,13 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                 if (target.boss) dropExpeditionReward(session, target);
                 depleted.push({
                     slot: target.slot,
-                    respawnAt: state.time + (target.boss ? bossRespawnMs : respawnMs),
+                    respawnAt:
+                        state.time +
+                        (target.boss
+                            ? bossRespawnMs
+                            : target.slot.lode || target.slot.guardian
+                              ? lodeRespawnMs
+                              : respawnMs),
                 });
             }
         } else {
@@ -1323,11 +1442,22 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                 shardOwners.get(target),
             );
         }
+        if (brokeRock) {
+            const stats = session.stats;
+            stats.combo = state.time <= session.comboUntil ? stats.combo + 1 : 1;
+            session.comboUntil = state.time + comboWindowMs;
+            stats.bestCombo = Math.max(stats.bestCombo, stats.combo);
+            stats.score += 100 * Math.min(stats.combo, 10) + harvestAmount * 10;
+        }
         const spot = contactPoint({ target, local });
         mark('split', spot.x, spot.y, target.ore ?? target.id, actorKey(target), {
             direction,
             z: target.z === undefined ? 12 : target.z + 4,
-            strength: target.polygon && !result.base.length ? 1.3 : 0.95,
+            strength: brokeRock ? 1.3 : 0.95,
+            amount: harvestAmount,
+            combo: brokeRock ? session.stats.combo : 0,
+            chained: Boolean(chained),
+            playerId: session.id,
             ...(finalizing && {
                 at: finisherAt,
                 finisher: { rockUid: target.uid, firstShardId, lastShardId: nextId },
@@ -1338,7 +1468,9 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             ? '대광맥 격파! 조각을 주워 다이아 곡괭이를 완성하세요.'
             : chained
               ? '연쇄 파쇄! 옆 광물에서도 조각이 떨어졌어요.'
-              : name + (target.polygon ? ' 조각이 떨어졌어요.' : ' 파편이 잘게 깨졌어요.');
+              : emergency
+                ? '곡괭이로는 일부만 떨어져요. 대시로 밀면 전량 수확!'
+                : name + (target.polygon ? ' 조각이 떨어졌어요.' : ' 파편이 잘게 깨졌어요.');
     }
     function dropExpeditionReward(session, boss) {
         victoryAtMs = state.time;
@@ -1380,7 +1512,11 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                 level: session.level,
             },
         );
-        session.message = next.name + ' 완성!';
+        session.message =
+            next.name +
+            ' 완성! 이제 ' +
+            minerals[next.ore].name +
+            '를 캘 수 있어요. 스윙과 대시도 빨라졌어요.';
     }
     function moveActor(actor, dx, dy, slide = true) {
         const boundary = actor.r ? actor.r * 1.08 + 8 : 24;
@@ -1388,7 +1524,19 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             x: clamp(actor.x + dx, boundary, bounds.width - boundary) - actor.x,
             y: clamp(actor.y + dy, boundary, bounds.height - boundary) - actor.y,
         };
+        const inside =
+            actor.x >= boundary &&
+            actor.x <= bounds.width - boundary &&
+            actor.y >= boundary &&
+            actor.y <= bounds.height - boundary;
         const hit = physics.move(actor, delta, slide);
+        // Depenetration push-out bypasses the delta clamp above; keep an
+        // actor that started inside the board from being squeezed out of it.
+        if (inside) {
+            actor.x = clamp(actor.x, boundary, bounds.width - boundary);
+            actor.y = clamp(actor.y, boundary, bounds.height - boundary);
+            physics.sync(actor);
+        }
         if (hit) return hit;
         const bx = dx - delta.x,
             by = dy - delta.y;
@@ -1422,7 +1570,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         if (!session.swing) aim(session, { x: player.x + x, y: player.y + y });
         return true;
     }
-    function ram(session, hit, speed) {
+    function ram(session, hit, speed, dashing = false) {
         const { actor: other } = hit;
         const receiver = playerSessions.get(other);
         if ((!receiver && !other.polygon) || other.ram || finishers.has(other)) return;
@@ -1432,7 +1580,9 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         player.ramRecoverUntil = state.time + ramRecoilMs;
         player.impactOre = ore;
         session.ramTravel = 0;
-        kick(player, { x: -direction.x, y: -direction.y }, speed * 0.62, 0.65);
+        // A dash that connects bounces back less than a full-speed shove:
+        // the player chose the impact, so keep them in the action.
+        kick(player, { x: -direction.x, y: -direction.y }, dashing ? 150 : speed * 0.62, 0.65);
         if (receiver) {
             kick(other, direction, speed * 0.68, 0.85);
             mark('slam', hit.x, hit.y, ore, session.id + '>' + receiver.id, {
@@ -1448,16 +1598,27 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             z: 9,
         });
         const armed = other.primed && session.level >= minerals[ore].tier;
-        const rollSpeed = armed ? Math.max(speed, ramSpeed) * 1.45 : speed * 0.46;
-        kick(other, direction, rollSpeed / Math.sqrt(impactMass(other)), 1.1);
+        const rollSpeed = armed ? Math.max(speed, ramSpeed) * 1.7 : speed * 0.46;
+        kick(
+            other,
+            direction,
+            rollSpeed / Math.sqrt(impactMass(other)),
+            1.1,
+            armed ? 640 : impulseLimit,
+        );
         if (!armed) return;
-        other.ram = { session, direction, until: state.time + ramRollMs };
+        other.ram = {
+            session,
+            direction,
+            until: state.time + pickaxes[session.level].ramRollMs,
+        };
         other.stage = 'recover';
         other.stageUntil = state.time + recoverMs;
     }
     function hurtPlayer(session, source, hit, speed, cause = 'charge') {
         const player = session.player;
         if (!player.hp || state.time - player.hurtAt < 650) return;
+        if (state.time < session.invulnUntil) return;
         const ore = source.id;
         player.hurtAt = state.time;
         player.hp--;
@@ -1470,6 +1631,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             direction,
             strength,
             z: 10,
+            playerId: session.id,
         });
         const recoil = { x: -direction.x, y: -direction.y };
         kick(source, recoil, (speed * 0.26) / impactMass(source), 0.38);
@@ -1477,7 +1639,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             player.deadAt = state.time;
             player.respawnAt = state.time + playerRespawnMs;
             physics.remove(player);
-            session.pending = null;
+            session.pendingDash = false;
             session.swing = null;
             session.breaking = null;
             session.target = null;
@@ -1503,6 +1665,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             spawnRevision: player.spawnRevision + 1,
             hurtAt: state.time,
             ramRecoverUntil: 0,
+            dashUntil: 0,
             hitstopAt: 0,
             hitstopUntil: 0,
             kickX: 0,
@@ -1743,7 +1906,16 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                 }
             } else {
                 if ((rock.guardian || rock.boss) && seekWithGuardian(rock, dt)) continue;
-                if (rock.slot.anchor) continue;
+                if (rock.slot.anchor) {
+                    // Cluster members hold their slot (returning after a
+                    // charge or shove) so chain geometry stays readable.
+                    const home = distance(rock, rock.slot);
+                    if (home > 12 && !rock.primed) {
+                        const back = unit(rock.slot.x - rock.x, rock.slot.y - rock.y);
+                        moveActor(rock, back.x * 34 * dt, back.y * 34 * dt);
+                    }
+                    continue;
+                }
                 if (state.time >= rock.stageUntil) {
                     const back = Math.atan2(rock.slot.y - rock.y, rock.slot.x - rock.x);
                     rock.heading = distance(rock, rock.slot) > 37 ? back : rng() * Math.PI * 2;
@@ -1781,12 +1953,17 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         shard.spin *= friction;
         if (!shard.collectible || state.time - shard.bornAt < shardLandingMs || shard.z > 18)
             return true;
+        // Magnet: a landed shard within 120 px accelerates into the
+        // nearest eligible miner, standing still included. The 900 ms
+        // ownership claim still gates other players: their magnet only
+        // applies after the claim expires.
         const claim = shardOwners.get(shard);
         let session = null;
-        let best = shardPickupReach;
+        let best = shardMagnetReach;
         for (const candidate of participants.values()) {
+            if (!candidate.player.hp) continue;
             const reach = distance(candidate.player, shard);
-            if (!candidate.moving || candidate.swing?.target === shard || reach > best) continue;
+            if (reach > best) continue;
             if (
                 claim?.until > state.time &&
                 claim.id !== candidate.id &&
@@ -1798,7 +1975,26 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             best = reach;
         }
         if (!session) return true;
-        session.bag[shard.ore] += shard.amount;
+        if (best > shardCollectReach) {
+            const pull = unit(session.player.x - shard.x, session.player.y - shard.y);
+            shard.vx += pull.x * 1500 * dt;
+            shard.vy += pull.y * 1500 * dt;
+            const speed = Math.hypot(shard.vx, shard.vy);
+            if (speed > 460) {
+                shard.vx *= 460 / speed;
+                shard.vy *= 460 / speed;
+            }
+            return true;
+        }
+        // Surplus sink: ore beyond the next recipe (or any ore at max
+        // grade) converts to score instead of piling up dead inventory.
+        const need = pickaxes[session.level + 1]?.recipe[shard.ore];
+        const kept =
+            need === undefined
+                ? 0
+                : Math.max(0, Math.min(shard.amount, need - session.bag[shard.ore]));
+        session.bag[shard.ore] += kept;
+        if (kept < shard.amount) session.stats.score += (shard.amount - kept) * 10;
         session.stats.pickups++;
         markMilestone('collect', shard.x, shard.y, shard.ore, actorKey(shard), {
             target: { x: session.player.x, y: session.player.y },
@@ -1816,27 +2012,50 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                 target &&
                 !target.ram &&
                 !finishers.has(target) &&
-                (target.polygon ? state.rocks : state.shards).includes(target)
+                // A rock primed by someone else mid-swing is dash food
+                // now; only an emergency swing may still chip it.
+                (!target.primed || active.emergency) &&
+                state.rocks.includes(target)
             ) {
                 const spot = targetSpot(session, target);
-                if (spot && distance(session.player, spot) <= attackReach)
-                    startStrike(session, miningAction(session, target, spot));
+                if (spot && distance(session.player, spot) <= swingReach)
+                    startStrike(session, {
+                        ...miningAction(session, target, spot),
+                        emergency: Boolean(active.emergency),
+                    });
             }
         }
         if (active && state.time >= active.endsAt) session.swing = null;
-        if (session.pending === null || session.swing) return;
-        const requestedAt = session.pending;
-        session.pending = null;
-        if (state.time - requestedAt > attackBufferMs) return;
-        const hit = nearestTarget(session);
-        if (hit) aim(session, hit.spot);
+        if (session.swing || state.time < session.nextSwingAt) return;
+        if (state.time < session.player.dashUntil) return;
+        let hit = autoTarget(session);
+        let emergency = false;
+        if (!hit && state.time < session.dashReadyAt) {
+            // Emergency strike: while the dash recharges, a primed rock in
+            // reach can still be chipped with the pickaxe for a partial
+            // harvest (2). With the dash ready this never fires, so the
+            // full-harvest ram stays the obvious play.
+            const primed = primedTarget(session);
+            if (
+                primed &&
+                distance(session.player, primed.spot) <= swingReach &&
+                facingGate(session, primed.spot)
+            ) {
+                hit = primed;
+                emergency = true;
+            }
+        }
+        if (!hit) return;
+        aim(session, hit.spot);
         session.swing = {
             at: state.time,
             contactAt: state.time + swingWindupMs,
             endsAt: state.time + swingTotalMs,
-            target: hit?.actor ?? null,
+            target: hit.actor,
             contacted: false,
+            emergency,
         };
+        session.nextSwingAt = state.time + pickaxes[session.level].swingMs;
         mark(
             'swing',
             session.player.x,
@@ -1844,6 +2063,62 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             pickaxes[session.level].ore ?? 'stone',
             session.id,
         );
+    }
+
+    // Dash: the old attack edge. Direction is the held axis, or facing
+    // when the stick is neutral (no aim-assist). Hitting a primed rock
+    // rams it; hitting the exposed boss strikes the weak point.
+    function tryDash(session) {
+        const { player } = session;
+        if (!player.hp || state.time < session.dashReadyAt) return;
+        if (state.time < (player.hitstopUntil ?? 0)) {
+            session.pendingDash = true;
+            return;
+        }
+        const moving = Math.hypot(session.inputX, session.inputY) >= 0.2;
+        const direction = moving
+            ? unit(session.inputX, session.inputY)
+            : unit(player.faceX, player.faceY);
+        player.dashUntil = state.time + dashDurationMs;
+        player.dashDirX = direction.x;
+        player.dashDirY = direction.y;
+        player.faceX = direction.x;
+        player.faceY = direction.y;
+        player.ramRecoverUntil = 0;
+        session.dashReadyAt = state.time + pickaxes[session.level].dashCooldownMs;
+        session.invulnUntil = state.time + dashInvulnMs;
+        mark('dash', player.x, player.y, pickaxes[session.level].ore ?? 'stone', session.id, {
+            direction,
+            strength: 1,
+            playerId: session.id,
+        });
+    }
+    function dashPlayer(session, dt) {
+        const { player } = session;
+        const direction = { x: player.dashDirX, y: player.dashDirY };
+        const hit = moveActor(player, direction.x * dashSpeed * dt, direction.y * dashSpeed * dt);
+        if (!hit?.actor) return true;
+        const other = hit.actor;
+        player.dashUntil = state.time;
+        if (other.boss && session.level >= minerals[other.id].tier) {
+            if (state.time < other.exposedUntilMs && !session.swing) {
+                session.swing = {
+                    at: state.time,
+                    contactAt: state.time,
+                    endsAt: state.time + swingTotalMs,
+                    target: other,
+                    contacted: false,
+                    emergency: false,
+                };
+                session.nextSwingAt = Math.max(
+                    session.nextSwingAt,
+                    state.time + pickaxes[session.level].swingMs,
+                );
+            }
+            return true;
+        }
+        ram(session, hit, dashSpeed, true);
+        return true;
     }
 
     function tick(inputs) {
@@ -1859,15 +2134,23 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                     relocated = revive(session) || relocated;
                 continue;
             }
-            const { x = 0, y = 0, attack = false } = inputs.get(id) ?? {};
-            if (attack) session.pending = state.time;
+            const { x = 0, y = 0, dash = false } = inputs.get(id) ?? {};
+            session.inputX = x;
+            session.inputY = y;
+            if (dash || session.pendingDash) {
+                session.pendingDash = false;
+                tryDash(session);
+            }
             const moveSeconds = secondsAfterHitstop(state.time, dt, session.player.hitstopUntil);
             if (!moveSeconds) {
                 session.moving = false;
                 continue;
             }
             advanceImpact(session.player, moveSeconds);
-            session.moving = walkPlayer(session, x, y, moveSeconds);
+            session.moving =
+                state.time < session.player.dashUntil
+                    ? dashPlayer(session, moveSeconds)
+                    : walkPlayer(session, x, y, moveSeconds);
             if (session.moving) relocated = tryPassage(session) || relocated;
         }
         if (relocated) refreshChunks();
@@ -1906,8 +2189,10 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             spawn(slot);
             depleted.splice(i, 1);
         }
-        for (const session of participants.values())
+        for (const session of participants.values()) {
+            if (state.time > session.comboUntil) session.stats.combo = 0;
             session.target = session.player.hp ? nearestTarget(session) : null;
+        }
         state.marks = state.marks.filter(
             (m) =>
                 state.time - m.at <
@@ -1982,6 +2267,8 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             chargeDir,
             chargeDistance,
             heading,
+            primed: Boolean(rock.primed),
+            tutorial: Boolean(rock.slot?.tutorial),
             lastHit: Number.isFinite(rock.lastHit) ? rock.lastHit : -100000,
         };
     }
@@ -1989,8 +2276,23 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         return { ...player, hurtAt: Number.isFinite(player.hurtAt) ? player.hurtAt : -100000 };
     }
     function wireActor(actor) {
-        if (actor.polygon) return { uid: actor.uid, x: actor.x, y: actor.y };
-        return { id: actor.id, x: actor.x, y: actor.y };
+        if (actor.polygon)
+            return {
+                uid: actor.uid,
+                id: actor.id,
+                x: actor.x,
+                y: actor.y,
+                r: actor.r,
+                primed: Boolean(actor.primed),
+            };
+        return { id: actor.id, x: actor.x, y: actor.y, radius: actor.radius };
+    }
+    function wireDash(session) {
+        return {
+            readyAt: session.dashReadyAt,
+            until: session.player.dashUntil,
+            cooldownMs: pickaxes[session.level].dashCooldownMs,
+        };
     }
     function wireBreaking(breaking) {
         return breaking
@@ -2051,7 +2353,8 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             time: state.time,
             ranking,
             level,
-            dash: emptyDash,
+            dash: wireDash(session),
+            combo: { count: stats.combo, until: session.comboUntil },
             bag,
             message,
             bounds,
@@ -2063,7 +2366,13 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             obstacles: state.obstacles.filter(near),
             shards: state.shards.filter(near),
             marks: state.marks.filter(near),
-            target: target ? { actor: wireActor(target.actor), spot: target.spot } : null,
+            target: target
+                ? {
+                      actor: wireActor(target.actor),
+                      spot: target.spot,
+                      primed: Boolean(target.primed),
+                  }
+                : null,
             breaking: wireBreaking(breaking),
             breakingOthers: nearbyPeers
                 .filter((other) => other.breaking)
@@ -2290,6 +2599,14 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         enumerable: true,
         get: () => wireExpedition(solo.player, solo.level, solo.bag, () => true),
     });
+    Object.defineProperty(state, 'dash', {
+        enumerable: true,
+        get: () => wireDash(solo),
+    });
+    Object.defineProperty(state, 'combo', {
+        enumerable: true,
+        get: () => ({ count: solo.stats.combo, until: solo.comboUntil }),
+    });
     state.stats = solo.stats;
     const inputs = new Map();
     return {
@@ -2298,11 +2615,11 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             inputs.set(soloId, input);
             tick(inputs);
         },
-        attack() {
-            solo.pending = state.time;
+        dash() {
+            solo.pendingDash = true;
         },
-        cancelAttack() {
-            solo.pending = null;
+        cancelDash() {
+            solo.pendingDash = false;
         },
         dispose: physics.dispose,
     };

@@ -16,7 +16,10 @@ import { VERSION } from '../version.js';
 // design that never shipped; pickaxe-mine-2 was the confirmed-only input
 // relay; pickaxe-mine-3 adds tick reservation and accepted-command
 // streaming for rollback prediction. The wire format changed, so the
-// protocol and the product version (1.1.0) both moved.
+// protocol and the product version (1.1.0) both moved. v1.2.0 reinterprets
+// the edge byte as dash (mining became automatic from held axes) with the
+// wire format untouched, so the protocol stays pickaxe-mine-3 and only
+// the product version moves.
 export const MINE_PROTOCOL = 'pickaxe-mine-3';
 export const MINE_TICK_RATE = 30;
 export const MINE_TICK_MS = 1000 / MINE_TICK_RATE;

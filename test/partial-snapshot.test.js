@@ -14,8 +14,8 @@ function grownWorld(targetChunks = 120) {
     for (let tick = 0; tick < 300; tick++) {
         world.tick(
             new Map([
-                ['a', { x: 1, y: 0.2, attack: tick % 25 === 0 }],
-                ['b', { x: 0.8, y: -0.3, attack: tick % 31 === 0 }],
+                ['a', { x: 1, y: 0.2, dash: tick % 25 === 0 }],
+                ['b', { x: 0.8, y: -0.3, dash: tick % 31 === 0 }],
             ]),
         );
     }
@@ -51,14 +51,14 @@ function grownWorld(targetChunks = 120) {
     graph.nextId = maxUid;
     world.restore(encodeStateGraph(graph));
     for (let tick = 0; tick < 30; tick++)
-        world.tick(new Map([['a', { x: 1, y: 0, attack: tick % 10 === 0 }]]));
+        world.tick(new Map([['a', { x: 1, y: 0, dash: tick % 10 === 0 }]]));
     return { world, coldKey };
 }
 
 const inputs = (tick) =>
     new Map([
-        ['a', { x: Math.sin(tick / 40), y: Math.cos(tick / 55), attack: tick % 37 === 0 }],
-        ['b', { x: Math.cos(tick / 31), y: Math.sin(tick / 47), attack: tick % 41 === 0 }],
+        ['a', { x: Math.sin(tick / 40), y: Math.cos(tick / 55), dash: tick % 37 === 0 }],
+        ['b', { x: Math.cos(tick / 31), y: Math.sin(tick / 47), dash: tick % 41 === 0 }],
     ]);
 
 test('부분 스냅샷: 비활성 청크는 공유하고 export는 전체 체크포인트와 동일하다', () => {
@@ -85,7 +85,7 @@ test('부분 스냅샷: 복원 후 재시뮬레이션이 중단 없는 실행과
     world.restoreSnapshot(partial);
     assert.equal(world.stateHash(), hashAtCapture);
     for (let tick = 200; tick < 260; tick++)
-        world.tick(new Map([['a', { x: -1, y: 1, attack: true }]]));
+        world.tick(new Map([['a', { x: -1, y: 1, dash: true }]]));
     world.restoreSnapshot(partial);
     assert.equal(world.stateHash(), hashAtCapture, '같은 스냅샷을 두 번 복원해도 같아야 한다');
     for (let tick = 200; tick < 500; tick++) world.tick(inputs(tick));
@@ -115,7 +115,7 @@ test('부분 스냅샷: 공유 청크 활성화 시 copy-on-write로 원본이 �
     const hashAtCapture = world.stateHash();
     // Tick: the chunk activates and its rocks wander/mutate.
     for (let tick = 0; tick < 240; tick++)
-        world.tick(new Map([['a', { x: 1, y: 0.3, attack: tick % 20 === 0 }]]));
+        world.tick(new Map([['a', { x: 1, y: 0.3, dash: tick % 20 === 0 }]]));
     assert.deepEqual(
         sharedRocks.map((rock) => [rock.x, rock.y]),
         sharedPositions,

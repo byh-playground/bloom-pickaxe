@@ -7,7 +7,7 @@ test('오프라인 고정 seed: 금 내기에서 파쇄와 조각 획득까지 �
     const world = createMineWorld(17);
     assert.ok(world.state.rocks.length > 0);
     for (let tick = 0; tick < 300; tick++) {
-        if (tick % 20 === 0) world.attack();
+        if (tick % 20 === 0) world.dash();
         world.step({ x: -1, y: 0 });
     }
     assert.ok(world.state.stats.cuts > 0, '금을 낸 횟수가 있어야 한다');
@@ -21,8 +21,8 @@ test('온라인 월드: 두 광부가 같은 채널에서 서로 보인다', () 
     world.join('a');
     world.join('b');
     const inputs = new Map([
-        ['a', { x: 1, y: 0, attack: false }],
-        ['b', { x: 0, y: 1, attack: true }],
+        ['a', { x: 1, y: 0, dash: false }],
+        ['b', { x: 0, y: 1, dash: true }],
     ]);
     const startX = world.snapshot('a').player.x;
     for (let tick = 0; tick < 60; tick++) world.tick(inputs);
@@ -39,8 +39,8 @@ test('온라인 월드: 두 광부가 같은 채널에서 서로 보인다', () 
 test('결정론: 같은 시드와 인풋이면 해시가 일치하고 체크포인트 복원 후에도 이어진다', () => {
     const inputs = (tick) =>
         new Map([
-            ['a', { x: Math.sin(tick / 40), y: Math.cos(tick / 55), attack: tick % 37 === 0 }],
-            ['b', { x: Math.cos(tick / 31), y: Math.sin(tick / 47), attack: tick % 41 === 0 }],
+            ['a', { x: Math.sin(tick / 40), y: Math.cos(tick / 55), dash: tick % 37 === 0 }],
+            ['b', { x: Math.cos(tick / 31), y: Math.sin(tick / 47), dash: tick % 41 === 0 }],
         ]);
     const original = createMineWorld(777, { online: true });
     original.join('a');

@@ -20,13 +20,14 @@ const tilt = 0.8;
 const TAU = Math.PI * 2;
 const turf = { light: '#aac477', deep: '#88ab67', ink: '#425f46' };
 const impactShake = {
-    cut: 0.66,
-    split: 1.65,
-    slam: 1.22,
-    hurt: 2.1,
-    collapse: 1.8,
-    bossFall: 2.2,
-    goldBurst: 1.4,
+    cut: 0.9,
+    split: 2.6,
+    slam: 2,
+    finisher: 3.4,
+    hurt: 3.2,
+    collapse: 2.6,
+    bossFall: 3,
+    goldBurst: 2,
 };
 const finisherCameraHoldMs = 95;
 const finisherCameraReturnMs = 160;
@@ -884,6 +885,16 @@ function outwardNormal(a, b, c) {
     return { x: nx, y: ny };
 }
 
+// Snapshot actors arrive as wire stubs ({uid,id,x,y,r}); offline actors
+// are the raw objects. Identity must match by uid/id either way, or the
+// target label and crack detail silently never attach online.
+function sameActor(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (a.uid !== undefined && b.uid !== undefined) return a.uid === b.uid;
+    return a.id !== undefined && a.id === b.id && a.polygon === b.polygon;
+}
+
 export function createMineView(canvas, touchControls) {
     const mainContext = canvas.getContext('2d', { alpha: false });
     let ctx = mainContext;
@@ -934,7 +945,17 @@ export function createMineView(canvas, touchControls) {
         if (viewportDirty || viewport?.dpr !== dpr) measureViewport(dpr);
         const { w, h, turned, worldW, worldH, top, availableH, scale: baseScale } = viewport;
         const bounds = state.bounds ?? board;
-        const scale = state.bounds && w >= 900 && h >= 540 ? baseScale * 1.26 : baseScale;
+        let scale = state.bounds && w >= 900 && h >= 540 ? baseScale * 1.26 : baseScale;
+        if (!reducedMotion.matches) {
+            // Zoom punch on finishers and chained breaks.
+            let punch = 0;
+            for (const mark of state.marks ?? []) {
+                if (mark.kind !== 'finisher' && !(mark.kind === 'split' && mark.chained)) continue;
+                const age = state.time - mark.at;
+                if (age >= 0 && age < 220) punch = Math.max(punch, 1 - age / 220);
+            }
+            scale *= 1 + 0.04 * punch;
+        }
         const { player } = state;
         const origin = player.impact?.origin;
         const recoilAge = state.time - (player.impact?.at ?? -Infinity);
@@ -1005,22 +1026,23 @@ export function createMineView(canvas, touchControls) {
             const age = state.time - mark.at;
             if (
                 age < 0 ||
-                age >= 150 ||
-                Math.hypot(state.player.x - mark.x, state.player.y - mark.y) > 130
+                age >= 190 ||
+                Math.hypot(state.player.x - mark.x, state.player.y - mark.y) > 240
             )
                 continue;
             const power = impactShake[mark.kind];
             if (!power) continue;
             const direction = screenDirection(mark.direction);
-            const beat = Math.cos(age * 0.058) * (1 - age / 150) ** 2;
-            const amplitude = Math.min(2.5, power * (mark.strength ?? 1)) * beat;
+            const beat = Math.cos(age * 0.058) * (1 - age / 190) ** 2;
+            const comboBoost = mark.combo ? 1 + Math.min(mark.combo, 6) * 0.12 : 1;
+            const amplitude = Math.min(7, power * (mark.strength ?? 1) * comboBoost) * beat;
             x += direction.x * amplitude;
             y += direction.y * amplitude;
         }
-        layout.ox += Math.max(-2.5, Math.min(2.5, x));
-        layout.oy += Math.max(-2.5, Math.min(2.5, y));
+        layout.ox += Math.max(-7, Math.min(7, x));
+        layout.oy += Math.max(-7, Math.min(7, y));
     }
-    function paintCracks(paths, map, progress, palette, active, armed = false) {
+    function paintCracks(paths, map, progress, palette, active, armed = false, time = 0) {
         for (const path of paths) {
             const points = path.map(map);
             const lengths = points
@@ -1037,17 +1059,21 @@ export function createMineView(canvas, touchControls) {
             }
             if (shown.length < 2) continue;
             line(ctx, shown, palette.cutDeep, armed ? 5 : 3);
-            if (armed) line(ctx, shown, '#ffde82', 2.2);
-            else if (active) line(ctx, shown, palette.veinLight, 1.1);
+            if (armed) {
+                const pulse = reducedMotion.matches ? 0.85 : 0.65 + 0.35 * Math.sin(time / 110);
+                ctx.globalAlpha = pulse;
+                line(ctx, shown, '#ffde82', 2.2 + pulse * 1.4);
+                ctx.globalAlpha = 1;
+            } else if (active) line(ctx, shown, palette.veinLight, 1.1);
         }
     }
     function fractureDetail(target, state, palette, map) {
         for (const crack of target.cracks ?? [])
-            paintCracks(crack.paths, map, 1, palette, false, crack.armed === true);
+            paintCracks(crack.paths, map, 1, palette, false, crack.armed === true, state.time);
         const breaking =
-            state.breaking?.target === target
+            state.breaking && sameActor(state.breaking.target, target)
                 ? state.breaking
-                : state.breakingOthers?.find((entry) => entry.target === target);
+                : state.breakingOthers?.find((entry) => sameActor(entry.target, target));
         if (breaking) {
             const { at, plan } = breaking;
             paintCracks(plan.paths, map, (state.time - at) / crackGrowthMs, palette, true);
@@ -1921,8 +1947,16 @@ export function createMineView(canvas, touchControls) {
                 for (const cr of detail.crystals) {
                     const w = toWorld(cr);
                     const q = P(w, zAt(w));
-                    ellipse(ctx, q.x, q.y + 0.5, 4.5 * cr.s, 2 * cr.s, pal.deep + '88');
-                    crystalTuft(q.x, q.y, cr.s, cr.tilt, cr.count, pal);
+                    const tierSize = cr.s * (0.75 + color.tier * 0.22);
+                    ellipse(ctx, q.x, q.y + 0.5, 4.5 * tierSize, 2 * tierSize, pal.deep + '88');
+                    crystalTuft(
+                        q.x,
+                        q.y,
+                        tierSize,
+                        cr.tilt,
+                        cr.count + (color.tier >= 3 ? 1 : 0),
+                        pal,
+                    );
                 }
                 if (ore.lode && !ore.guardian) {
                     const crest = toWorld({
@@ -1941,8 +1975,8 @@ export function createMineView(canvas, touchControls) {
         });
         const center = toWorld(detail.center);
         const active =
-            state.breaking?.target === ore ||
-            state.breakingOthers?.some((entry) => entry.target === ore);
+            (state.breaking && sameActor(state.breaking.target, ore)) ||
+            state.breakingOthers?.some((entry) => sameActor(entry.target, ore));
         const stable =
             !blink && !active && !bodyRecoil.x && !bodyRecoil.y && (age < 0 || age >= 90);
         const body = stable ? cacheBody(ore, anchor, detail, H, options, distantKey) : null;
@@ -1997,7 +2031,16 @@ export function createMineView(canvas, touchControls) {
                 ore.stage === 'warn' || ore.stage === 'charge',
             );
         }
-        const selected = state.target?.actor === ore;
+        const selected = sameActor(state.target?.actor, ore);
+        const primed = ore.primed || ore.cracks?.some((crack) => crack.armed);
+        if (primed && !ore.boss) {
+            const pulse = reducedMotion.matches ? 0.8 : 0.55 + 0.45 * Math.sin(time / 120);
+            ctx.save();
+            ctx.globalAlpha = pulse;
+            ctx.lineWidth = 2.6;
+            ellipse(ctx, anchor.x, anchor.y + 4, ore.r * 1.14, ore.r * 0.58, null, '#ffcf5b');
+            ctx.restore();
+        }
         const charging = ore.stage === 'warn' || ore.stage === 'charge';
         const visibleGuardian = ore.guardian && (charging || (nearby && !state.target));
         if (!selected && !ore.boss && !visibleGuardian) return;
@@ -2005,7 +2048,7 @@ export function createMineView(canvas, touchControls) {
             center,
             ore.guardian ? FACE_Z + H + Math.min(49, R * 0.82) : Math.min(52, R * 0.47 + 21),
         );
-        const armed = ore.cracks?.some((crack) => crack.armed);
+        const armed = primed;
         const name = ore.guardian ? color.name + ' 수호석' : ore.boss ? '대광맥' : color.name;
         if (ore.guardian && (nearby || selected || charging)) {
             const meter = 46;
@@ -2733,21 +2776,38 @@ export function createMineView(canvas, touchControls) {
         }
         ctx.restore();
     }
-    function targetMarker(target, level) {
+    function targetMarker(target, level, time = 0) {
         const actor = target?.actor;
         if (!actor) return;
         const tier = minerals[actor.id]?.tier ?? 0;
-        const scale = actor.polygon ? Math.sqrt(areaOf(actor.polygon) / Math.PI) : actor.radius;
+        const scale = actor.polygon
+            ? Math.sqrt(areaOf(actor.polygon) / Math.PI)
+            : (actor.r ?? actor.radius ?? 30);
         const p = project(actor, actor.z ?? 0);
-        const radius = Math.max(13, Math.min(62, scale * 1.1 + 9));
+        const radius = Math.max(13, Math.min(72, scale * 1.18 + 10));
+        const primed = target.primed || actor.primed;
         ctx.save();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = level < tier ? '#d6bd9a' : '#f5f6bf';
-        ctx.globalAlpha = 0.75;
+        ctx.lineWidth = primed ? 3.2 : 2.4;
+        ctx.strokeStyle = primed ? '#ffb84d' : level < tier ? '#d6bd9a' : '#f5f6bf';
+        ctx.globalAlpha =
+            primed && !reducedMotion.matches ? 0.75 + 0.25 * Math.sin(time / 110) : 0.9;
         for (const side of [0, Math.PI]) {
             ctx.beginPath();
-            ctx.ellipse(p.x, p.y + 5, radius, radius * 0.49, 0, side - 0.46, side + 0.46);
+            ctx.ellipse(p.x, p.y + 5, radius, radius * 0.49, 0, side - 0.62, side + 0.62);
             ctx.stroke();
+        }
+        if (primed) {
+            // Chevrons pointing in: this one wants a dash.
+            ctx.fillStyle = '#ffb84d';
+            for (const side of [-1, 1]) {
+                const x = p.x + side * (radius + 7);
+                ctx.beginPath();
+                ctx.moveTo(x, p.y - 6);
+                ctx.lineTo(x - side * 8, p.y + 2);
+                ctx.lineTo(x, p.y + 10);
+                ctx.closePath();
+                ctx.fill();
+            }
         }
         ctx.restore();
     }
@@ -2819,14 +2879,12 @@ export function createMineView(canvas, touchControls) {
         swingState,
         name = '나',
         labelLift = 0,
-        attackPreview,
         isLocal = name === '나',
         emote = null,
     ) {
         const { x, y } = project(player);
-        const facing = screenDirection(
-            attackPreview?.facing ?? { x: player.faceX, y: player.faceY },
-        );
+        const facing = screenDirection({ x: player.faceX, y: player.faceY });
+        const dashing = player.hp > 0 && time < (player.dashUntil ?? 0);
         const dead = player.hp === 0 && Number.isFinite(player.deadAt);
         const deathAge = dead ? Math.max(0, time - player.deadAt) : 0;
         const deathLength = dead
@@ -2896,10 +2954,7 @@ export function createMineView(canvas, touchControls) {
             landed && swingAge > 37 && swingAge < 160
                 ? Math.sin((Math.PI * (swingAge - 37)) / 123)
                 : 0;
-        const load = Math.max(
-            attackPreview?.load ?? 0,
-            swingAge < 0 ? Math.sin(Math.PI * windup) : 0,
-        );
+        const load = swingAge < 0 ? Math.sin(Math.PI * windup) : 0;
         const hurt = !dead && time - (player.hurtAt ?? -Infinity) < 220;
         const kickTime =
             time -
@@ -2912,6 +2967,21 @@ export function createMineView(canvas, touchControls) {
 
         ctx.save();
         ctx.globalAlpha *= 1 - fade;
+        if (dashing && !dead && !reducedMotion.matches) {
+            const back = screenDirection({ x: player.dashDirX ?? 0, y: player.dashDirY ?? 0 });
+            for (let i = 1; i <= 3; i++) {
+                ctx.globalAlpha = (1 - fade) * (0.3 - i * 0.08);
+                ellipse(
+                    ctx,
+                    x - back.x * i * 17,
+                    y - 18 - back.y * i * 17,
+                    17 - i * 2,
+                    24 - i * 3,
+                    '#ffe9b8',
+                );
+            }
+            ctx.globalAlpha = 1 - fade;
+        }
         ellipse(ctx, x - side * fall * 13, y + 3, 24 + fall * 10, 7, '#31483e65');
         if (dead && !reducedMotion.matches && deathAge > 180 && deathAge < 410) {
             const dust = (deathAge - 180) / 230;
@@ -3071,33 +3141,33 @@ export function createMineView(canvas, touchControls) {
         ctx.translate(hand.x, hand.y);
         const direction = Math.atan2(facing.x * side, -facing.y);
         const angle =
-            !dead && attackPreview
-                ? 1.08 + (direction - 1.85 - 1.08) * load
-                : !dead && swingState
-                  ? direction -
-                    load * 1.85 +
-                    (landed ? 0.07 * brace - 1.05 * bounce : recovery * 0.44)
-                  : 1.08;
-        if (!attackPreview && swingAge >= -10 && swingAge <= 60) {
+            !dead && swingState
+                ? direction -
+                  load * 1.85 +
+                  (landed ? 0.07 * brace - 1.05 * bounce : recovery * 0.44)
+                : 1.08;
+        if (swingAge >= -10 && swingAge <= 70) {
             ctx.save();
-            const sweep = Math.max(0, 1 - Math.max(0, swingAge) / 60);
+            const sweep = Math.max(0, 1 - Math.max(0, swingAge) / 70);
             const head = angle - Math.PI / 2 + 0.24;
-            ctx.globalAlpha = sweep;
+            const arcRadius = 46 + level * 3;
+            ctx.globalAlpha = sweep * 0.9;
             ctx.beginPath();
-            ctx.arc(0, 0, 44, head - 1.52, head);
-            ctx.arc(0, 0, 38, head - 0.13, head - 1.5, true);
+            ctx.arc(0, 0, arcRadius, head - 1.52, head);
+            ctx.arc(0, 0, arcRadius - 7, head - 0.13, head - 1.5, true);
             ctx.closePath();
             ctx.fillStyle = '#fff5d8';
             ctx.fill();
-            ctx.globalAlpha = sweep * 0.72;
+            ctx.globalAlpha = sweep * 0.85;
             ctx.beginPath();
-            ctx.arc(0, 0, 49, head - 1.18, head - 0.04);
-            ctx.lineWidth = 1.4;
-            ctx.strokeStyle = '#f5bd66';
+            ctx.arc(0, 0, arcRadius + 5, head - 1.18, head - 0.04);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = ore;
             ctx.stroke();
             ctx.restore();
         }
         ctx.rotate(angle);
+        ctx.scale(1 + level * 0.05, 1 + level * 0.05);
         line(
             ctx,
             [
@@ -3284,7 +3354,9 @@ export function createMineView(canvas, touchControls) {
             }
         }
         const rnd = seeded(hashPoint(mark.x, mark.y) ^ mark.at);
-        const count = blocked ? 7 : Math.round((detached ? 12 : 7) + strength * 5);
+        const count = blocked
+            ? 7
+            : Math.round((detached ? 12 : 7) + strength * 5 + (mark.amount ?? 0) * 1.6);
         for (let i = 0; i < count; i++) {
             const spark = blocked || i % 3 === 0;
             const forward = (12 + rnd() * (detached ? 58 : 42)) * strength;
@@ -3453,7 +3525,24 @@ export function createMineView(canvas, touchControls) {
             p = project(mark);
         if (t < 0 || t >= 1) return;
         ctx.save();
-        if (
+        if (mark.kind === 'dash') {
+            const dir = screenDirection(mark.direction);
+            const side = { x: -dir.y, y: dir.x };
+            ctx.globalAlpha = (1 - t) * 0.8;
+            for (const offset of [-14, 0, 14]) {
+                const bx = p.x + side.x * offset - dir.x * t * 46;
+                const by = p.y - 20 + side.y * offset - dir.y * t * 46;
+                line(
+                    ctx,
+                    [
+                        { x: bx, y: by },
+                        { x: bx - dir.x * 34, y: by - dir.y * 34 },
+                    ],
+                    '#fff0bf',
+                    2.4,
+                );
+            }
+        } else if (
             mark.kind === 'cut' ||
             mark.kind === 'bossPlate' ||
             mark.kind === 'bossCoreHit' ||
@@ -3575,8 +3664,15 @@ export function createMineView(canvas, touchControls) {
                 pal.line,
             );
             ellipse(ctx, x, y - 1, 2, 2, color.light);
-            if (u > 0.75)
-                label(ctx, `+${mark.amount ?? 1}`, b.x - 11, b.y - 23 - u * 12, 21, color.light);
+            if (u > 0.3)
+                label(
+                    ctx,
+                    `+${mark.amount ?? 1}`,
+                    b.x - 11,
+                    b.y - 26 - u * 16,
+                    20 + Math.min(8, (mark.amount ?? 1) * 2),
+                    color.light,
+                );
         } else if (mark.kind === 'hurt') {
             impactBurst(mark, age, pal);
             ctx.globalAlpha = Math.max(0, 1 - t ** 3);
@@ -3835,7 +3931,7 @@ export function createMineView(canvas, touchControls) {
             if (ore.chargeDir && isVisible(project(ore), (ore.chargeDistance ?? 115) + ore.r))
                 chargeTell(ore, state.time);
         }
-        targetMarker(state.target, state.level);
+        targetMarker(state.target, state.level, state.time);
         const playerScreen = project(state.player);
         const bossScreen = fight && project(fight);
         actors.length = 0;
@@ -3865,7 +3961,6 @@ export function createMineView(canvas, touchControls) {
                     state.swing,
                     a.name || '나',
                     0,
-                    state.attackPreview,
                     true,
                     state.emoteBubbles?.get(a.id),
                 );
@@ -3881,7 +3976,6 @@ export function createMineView(canvas, touchControls) {
                     a.swing,
                     a.name || '광부 ' + String(a.id).slice(-4),
                     lift,
-                    undefined,
                     false,
                     state.emoteBubbles?.get(a.id),
                 );
@@ -3914,6 +4008,23 @@ export function createMineView(canvas, touchControls) {
         }
         paintCalderaVictory(state);
         paintDiamondUpgrade(state, playerScreen);
+        const hurtAge = state.time - (state.player.hurtAt ?? -Infinity);
+        if (state.player.hp && hurtAge >= 0 && hurtAge < 450) {
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            const alpha = 0.42 * (1 - hurtAge / 450);
+            const vignette = ctx.createRadialGradient(
+                w / 2,
+                h / 2,
+                Math.min(w, h) * 0.32,
+                w / 2,
+                h / 2,
+                Math.max(w, h) * 0.72,
+            );
+            vignette.addColorStop(0, 'rgba(190,40,30,0)');
+            vignette.addColorStop(1, `rgba(190,40,30,${alpha})`);
+            ctx.fillStyle = vignette;
+            ctx.fillRect(0, 0, w, h);
+        }
     }
     // Allocate and touch the real backing surface before network playback starts.
     const initialDpr = canvasDpr();

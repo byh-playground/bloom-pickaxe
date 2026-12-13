@@ -5,7 +5,7 @@ import {
     REGION_WIDE_COMMAND_FRAME,
 } from '../vendor/gamekit/multiplayer.js';
 import { classifyChannelClose, createWorkerWebSocket } from '../vendor/gamekit/transport.js';
-import { encodeAttackInput, encodeHeldInput } from './input-codec.js';
+import { encodeDashInput, encodeHeldInput } from './input-codec.js';
 import { MINE_TICK_RATE } from './network-settings.js';
 import { createMineReplica } from './replica.js';
 
@@ -21,9 +21,6 @@ const playbackDelayMs = 34;
 const maximumSnapshots = 12;
 const maximumDelayMs = 320;
 const maxExtrapolationMs = 100;
-const attackDrawMs = 65;
-const attackPreviewHoldMs = 550;
-const attackPreviewReleaseMs = 85;
 const mix = (a, b, weight) => a + (b - a) * weight;
 
 export function createPlayback(delayMs = playbackDelayMs, metrics) {
@@ -302,8 +299,6 @@ export function createOnlineClient({
     let lastHeldAttempt = -1;
     let displayedPlayer;
     let miningTransition;
-    let attackPreview;
-    let displayedSwing;
     let lastPushedTick = -1;
     let pendingHash = null;
     const emoteBubbles = new Map();
@@ -316,46 +311,6 @@ export function createOnlineClient({
         phase = next;
         reason = nextReason;
         notify();
-    }
-
-    function previewAttack(now) {
-        if (
-            attackPreview ||
-            !state ||
-            state.swing ||
-            displayedSwing ||
-            !state.player.hp ||
-            state.time < (state.player.hitstopUntil ?? 0)
-        )
-            return;
-        const { player, target } = state;
-        const facing = target
-            ? { x: target.spot.x - player.x, y: target.spot.y - player.y }
-            : { x: player.faceX, y: player.faceY };
-        attackPreview = {
-            at: now,
-            after: state.time,
-            spawnRevision: player.spawnRevision,
-            facing,
-        };
-    }
-
-    function previewPose(scene, now) {
-        if (!attackPreview) return undefined;
-        const age = now - attackPreview.at;
-        const resolved = scene.swing?.at > attackPreview.after && scene.swing.contacted;
-        if (
-            !scene.player.hp ||
-            scene.player.spawnRevision !== attackPreview.spawnRevision ||
-            resolved ||
-            age >= attackPreviewHoldMs + attackPreviewReleaseMs
-        ) {
-            attackPreview = undefined;
-            return undefined;
-        }
-        const rise = Math.min(1, Math.max(0, age / attackDrawMs));
-        const release = Math.max(0, (age - attackPreviewHoldMs) / attackPreviewReleaseMs);
-        return { load: (1 - (1 - rise) ** 2) * (1 - release), facing: attackPreview.facing };
     }
 
     function startWorld(message) {
@@ -379,7 +334,6 @@ export function createOnlineClient({
                 // state so the next snapshot re-anchors rendering.
                 displayedPlayer = undefined;
                 miningTransition = undefined;
-                attackPreview = undefined;
                 playback = createPlayback(playbackDelayMs, metrics);
                 lastPushedTick = -1;
             },
@@ -469,7 +423,6 @@ export function createOnlineClient({
         clearTimers();
         const wasOnline = phase === 'online';
         welcomed = false;
-        attackPreview = undefined;
         input?.close();
         input = null;
         if (!wanted) {
@@ -515,8 +468,6 @@ export function createOnlineClient({
         state = null;
         displayedPlayer = undefined;
         miningTransition = undefined;
-        attackPreview = undefined;
-        displayedSwing = undefined;
         if (phase !== 'reconnecting') setPhase('connecting', reason);
         else notify();
 
@@ -691,9 +642,8 @@ export function createOnlineClient({
                 lastHeldBytes = held;
                 lastHeldAt = now;
             }
-            if (inputAxes.attack) {
-                if (!submit(encodeAttackInput())) return false;
-                previewAttack(performance.now());
+            if (inputAxes.dash) {
+                if (!submit(encodeDashInput())) return false;
             }
             return true;
         },
@@ -730,7 +680,6 @@ export function createOnlineClient({
             }
             const scene = playback?.sample(now);
             if (!scene) return null;
-            displayedSwing = scene.swing;
             if (displayedPlayer?.spawnRevision !== scene.player.spawnRevision) {
                 displayedPlayer = undefined;
                 miningTransition = undefined;
@@ -772,7 +721,6 @@ export function createOnlineClient({
             return {
                 ...scene,
                 player: displayedPlayer,
-                attackPreview: previewPose(scene, now),
                 emoteBubbles,
             };
         },
