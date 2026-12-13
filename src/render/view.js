@@ -885,14 +885,11 @@ const STONE = {
     ),
     plain: stonePalette('#8d907f', null),
 };
-const guardianPalette = stonePalette('#766867', {
-    color: '#d98b54',
-    light: '#ffe698',
-    dark: '#935441',
-});
+// 수호석 시안(미배포): 전용 어두운 팔레트 없이 광물 자체 STONE 팔레트를
+// 써서 '크게 자란 광물'로 읽히게 한다. 구분은 크기(r=52)·굵은 외곽선·
+// 돌 발·얼굴로만 준다.
 // 대광맥 팔레트: 일반 광물의 stonePalette 구조(cap/lit/mid/shade/deep/line +
-// vein/veinLight)를 그대로 따르되, 보스만 연보라 몸 + 금 광맥 + 보라 왕관
-// 결정 + 하늘색 코어로 구분한다.
+// vein/veinLight)를 그대로 따르되, 보스만 연보라 몸 + 금 광맥 + 하늘색 코어로 구분한다.
 const bossPalette = {
     cap: '#e4daf5',
     lit: '#d9cff0',
@@ -2123,7 +2120,8 @@ export function createMineView(canvas, touchControls) {
         return next;
     }
     function mobFace(ore, time, pal, toWorld, { P, zAt }, still = false) {
-        if (ore.guardian) return;
+        // 수호석도 같은 얼굴: 평상시 점 눈·볼터치, warn/charge에선 tense
+        // 표정(주황 눈+눈썹)이 위협 신호를 맡는다.
         const face = faceOnCap(ore, time);
         const world = toWorld(face.spot);
         const p = P(world, zAt(world) + 0.5);
@@ -2312,7 +2310,7 @@ export function createMineView(canvas, touchControls) {
 
     function rock(ore, state) {
         const color = minerals[ore.id];
-        const pal = ore.guardian ? guardianPalette : (STONE[ore.id] ?? STONE.plain);
+        const pal = STONE[ore.id] ?? STONE.plain;
         const time = state.time;
         const blink = hitstopBlink(time, ore);
         const platedBoss = ore.boss && Number.isFinite(ore.bossPlates);
@@ -2340,14 +2338,7 @@ export function createMineView(canvas, touchControls) {
             return;
         }
         const lodeCreature = !ore.guardian && ore.lode === 'gold';
-        if (ore.guardian)
-            drawGuardianLegs(
-                anchor,
-                ore.r,
-                state.time,
-                ore.stage === 'charge',
-                ore.vein ?? ore.lode,
-            );
+        if (ore.guardian) drawGuardianFeet(anchor, ore.r, state.time, ore.stage === 'charge', pal);
         const distantKey =
             !blink &&
             !nearby &&
@@ -2395,7 +2386,7 @@ export function createMineView(canvas, touchControls) {
             H,
             k: rockCapScale,
             palette: pal,
-            moss: !ore.guardian && color.tier <= 1,
+            moss: color.tier <= 1,
             outline: ore.guardian ? 3.2 : 2.45,
             blink,
             recoil: bodyRecoil,
@@ -2518,15 +2509,6 @@ export function createMineView(canvas, touchControls) {
             const crown = project(center, FACE_Z + H);
             drawGoldLodeCrown(crown, ore, R, bodyRecoil, blink);
         }
-        if (ore.guardian) {
-            guardianCrown(
-                project(center, FACE_Z + H),
-                R,
-                bodyRecoil,
-                blink,
-                ore.stage === 'warn' || ore.stage === 'charge',
-            );
-        }
         const selected = sameActor(state.target?.actor, ore);
         const primed = ore.primed || ore.cracks?.some((crack) => crack.armed);
         if (primed && !ore.boss) {
@@ -2545,7 +2527,7 @@ export function createMineView(canvas, touchControls) {
         if (!selected && !ore.boss && !visibleGuardian) return;
         const badge = project(
             center,
-            ore.guardian ? FACE_Z + H + Math.min(49, R * 0.82) : Math.min(52, R * 0.47 + 21),
+            ore.guardian ? FACE_Z + H + Math.min(38, R * 0.75) : Math.min(52, R * 0.47 + 21),
         );
         const armed = primed;
         const name = ore.guardian ? color.name + ' 수호석' : ore.boss ? '대광맥' : color.name;
@@ -2723,7 +2705,7 @@ export function createMineView(canvas, touchControls) {
                     line(ctx, pts, pal.veinLight, 1.2 * u + 0.3);
                     ctx.globalAlpha = 1;
                 }
-                // 돔 옆면의 작은 보라 결정 싹: 왕관과 같은 재질로 잇는다.
+                // 돔 옆면의 작은 보라 결정 싹.
                 for (const [lx, ly, size, tilt] of [
                     [-46, -6, 1.25, -0.3],
                     [48, 2, 1.1, 0.3],
@@ -2735,7 +2717,7 @@ export function createMineView(canvas, touchControls) {
                 }
             },
         });
-        // ── 오버레이(왕관·균열·코어·방어판·얼굴): R=78 기준 로컬 좌표 ──
+        // ── 오버레이(균열·코어·방어판·얼굴): R=78 기준 로컬 좌표 ──
         ctx.translate(point.x + shift.x, point.y + shift.y);
         ctx.scale(u, u);
         if (view.blink) ctx.filter = hitstopBlinkFilter;
@@ -2756,86 +2738,10 @@ export function createMineView(canvas, touchControls) {
             );
             ctx.globalAlpha = 1;
         };
-        const crownCrystal = (x, baseY, w, h, lean, broken) => {
-            ctx.lineWidth = 2;
-            ellipse(ctx, x, baseY + 4, w + 4.5, 5.2, mix(pal.mid, pal.shade, 0.45), pal.line);
-            const tip = { x: x + lean, y: baseY - h };
-            const bodyPts = broken
-                ? [
-                      { x: x - w, y: baseY },
-                      { x: x - w * 0.8, y: baseY - h * 0.5 },
-                      { x: x - w * 0.42, y: baseY - h * 0.66 },
-                      { x: x - w * 0.05, y: baseY - h * 0.52 },
-                      { x: x + w * 0.38, y: baseY - h * 0.7 },
-                      { x: x + w * 0.82, y: baseY - h * 0.48 },
-                      { x: x + w, y: baseY },
-                      { x, y: baseY + 6 },
-                  ]
-                : [
-                      { x: x - w, y: baseY },
-                      { x: x - w * 0.78, y: baseY - h * 0.58 },
-                      tip,
-                      { x: x + w * 0.82, y: baseY - h * 0.55 },
-                      { x: x + w, y: baseY },
-                      { x, y: baseY + 6 },
-                  ];
-            ctx.lineWidth = 2.4;
-            polygon(ctx, bodyPts, pal.crystal, pal.line);
-            // 좌측 밝은 면(광물 결정과 같은 방식)
-            polygon(
-                ctx,
-                [
-                    bodyPts[0],
-                    bodyPts[1],
-                    broken ? bodyPts[2] : tip,
-                    { x: x - lean * 0.15, y: baseY - h * 0.42 },
-                    { x, y: baseY + 6 },
-                ],
-                pal.crystalLit,
-            );
-            polygon(
-                ctx,
-                [
-                    broken ? bodyPts[4] : tip,
-                    bodyPts[broken ? 5 : 3],
-                    bodyPts[broken ? 6 : 4],
-                    { x, y: baseY + 6 },
-                    { x: x + lean * 0.2, y: baseY - h * 0.4 },
-                ],
-                mix(pal.crystal, pal.line, 0.32),
-            );
-            if (broken) {
-                ctx.globalAlpha = 0.55;
-                line(
-                    ctx,
-                    [
-                        { x: x - w * 0.1, y: baseY - h * 0.52 },
-                        { x: x + w * 0.18, y: baseY - h * 0.3 },
-                        { x: x - w * 0.12, y: baseY - h * 0.12 },
-                    ],
-                    pal.line,
-                    1.6,
-                );
-                ctx.globalAlpha = 1;
-            } else {
-                sparkle(tip.x, tip.y + 3, 4.6, 0.45 + pulse * 0.5);
-            }
-        };
-        const crown = [
-            { x: -52, y: -38, w: 10, h: 34, lean: -6 },
-            { x: -31, y: -52, w: 12, h: 45, lean: -4 },
-            { x: 0, y: -60, w: 15, h: 55, lean: 2 },
-            { x: 31, y: -52, w: 12, h: 47, lean: 5 },
-            { x: 52, y: -38, w: 10, h: 36, lean: 7 },
-        ];
-        crown.forEach((piece, i) => {
-            const broken = cracked && (i === 1 || i === 4);
-            crownCrystal(piece.x, piece.y, piece.w, piece.h, piece.lean, broken);
-        });
         if (defeated) {
-            // 꽃 핀 크리스털: 가운데 결정 옆에 작은 꽃 한 송이.
+            // 처치 꽃 장식: 몸통 표면에 낮게 핀 작은 꽃 한 송이.
             const fx = 17;
-            const fy = -94;
+            const fy = -50;
             line(
                 ctx,
                 [
@@ -3218,50 +3124,42 @@ export function createMineView(canvas, touchControls) {
         }
         ctx.restore();
     }
-    function drawGuardianLegs(point, radius, time, charging, lode) {
+    // 수호석 돌 발: 거미다리 대신 짧고 뭉툭한 돌 발 2개. 몸통 아래로
+    // 삐져나와 걷는 애니메이션(번갈아 들기)만으로 이동 존재감을 준다.
+    // 돌진(charge) 땐 더 빠르고 크게 든다.
+    function drawGuardianFeet(point, radius, time, charging, pal) {
+        const pace = time / (charging ? 54 : 132);
         ctx.save();
         ctx.translate(point.x, point.y);
-        const iron = lode === 'iron';
-        const dawn = lode === 'dawn';
-        const strut = iron ? '#7aaaba' : '#bc8256';
-        const joint = iron ? '#c0effb' : '#ffc774';
-        const pace = time / (charging ? 54 : 132);
+        ctx.lineWidth = 2.6;
         for (const side of [-1, 1]) {
-            if (lode === 'gold' || dawn) {
-                const lift = Math.sin(pace + side) * (charging ? 8 : 3);
-                ctx.save();
-                ctx.scale(side, 1);
-                ctx.lineWidth = 3;
-                const crystal = dawn
-                    ? [
-                          { x: 25, y: -12 },
-                          { x: 47, y: -57 + lift },
-                          { x: 68, y: -44 + lift },
-                          { x: 52, y: -4 },
-                      ]
-                    : [
-                          { x: 26, y: 3 },
-                          { x: 55, y: -21 + lift },
-                          { x: 77, y: -9 + lift },
-                          { x: 70, y: 11 },
-                          { x: 49, y: 20 },
-                      ];
-                polygon(ctx, crystal, dawn ? '#7bd6c4' : '#bb743e', '#3d3039');
-                line(ctx, crystal.slice(1, 3), dawn ? '#ecfff0' : '#ffc46e', 3);
-                ctx.restore();
-            }
-            for (let i = 0; i < 2; i++) {
-                const step = Math.sin(pace + i * Math.PI + side);
-                const x = side * radius * (0.76 + i * 0.11);
-                const y = 4 + i * 9;
-                const knee = { x: x + side * (15 + step * 5), y: y + (dawn ? -11 : 2) };
-                const foot = { x: knee.x + side * 5, y: y + 16 - step * (charging ? 8 : 4) };
-                const points = [{ x, y: y - 6 }, knee, foot];
-                line(ctx, points, '#323039', 12);
-                line(ctx, points, strut, 7);
-                ellipse(ctx, foot.x, foot.y + 2, 7, 3, '#302c36');
-                ellipse(ctx, knee.x, knee.y, 3.2, 2.6, joint);
-            }
+            const step = Math.sin(pace + (side > 0 ? Math.PI : 0));
+            const lift = Math.max(0, step) * (charging ? 9 : 5);
+            // turned(모바일 세로)에선 몸통이 화면 세로로 길어져 발을
+            // 아래쪽 끝으로 내려야 몸통 밖으로 삐져나온다.
+            const x = side * radius * (layout.turned ? 0.36 : 0.56) + step * (charging ? 5 : 3);
+            const y = radius * (layout.turned ? 0.94 : 0.7) - lift;
+            ellipse(ctx, x, y + 7, radius * 0.3, radius * 0.11, '#334d3940');
+            ellipse(ctx, x, y, radius * 0.3, radius * 0.19, pal.vein, pal.line);
+            ellipse(
+                ctx,
+                x - radius * 0.08,
+                y - radius * 0.07,
+                radius * 0.16,
+                radius * 0.08,
+                pal.veinLight,
+            );
+            // 발가락 홈 두 줄로 돌 발처럼 읽히게 한다.
+            for (const toe of [-0.1, 0.08])
+                line(
+                    ctx,
+                    [
+                        { x: x + radius * toe, y: y + radius * 0.02 },
+                        { x: x + radius * toe, y: y + radius * 0.15 },
+                    ],
+                    pal.veinDark,
+                    2,
+                );
         }
         ctx.restore();
     }
@@ -3291,83 +3189,6 @@ export function createMineView(canvas, touchControls) {
             ];
             polygon(ctx, body, pal.vein, pal.veinDark);
             polygon(ctx, [body[1], body[2], body[3], { x, y: -h * 0.37 }], pal.veinLight);
-        }
-        ctx.restore();
-    }
-    function guardianCrown(point, radius, recoil, blink, tense) {
-        const size = Math.min(1, radius / 41);
-        ctx.save();
-        if (blink) ctx.filter = hitstopBlinkFilter;
-        ctx.translate(point.x + recoil.x, point.y + recoil.y);
-        ctx.scale(size, size);
-        ctx.lineWidth = 2.4;
-        polygon(
-            ctx,
-            [
-                { x: -24, y: 3 },
-                { x: -16, y: 0 },
-                { x: 0, y: 6 },
-                { x: 16, y: 0 },
-                { x: 24, y: 4 },
-                { x: 19, y: 19 },
-                { x: 0, y: 26 },
-                { x: -19, y: 19 },
-            ],
-            '#52413f',
-            '#bb895f',
-        );
-        for (const side of [-1, 1]) {
-            ellipse(ctx, side * 11, 11, 5.8, 4, '#312829');
-            ellipse(ctx, side * 11, 10.5, 3.8, 2.1, tense ? '#fff6a5' : '#efa551');
-        }
-        polygon(
-            ctx,
-            [
-                { x: 0, y: 5 },
-                { x: 3.8, y: 10 },
-                { x: 0, y: 15 },
-                { x: -3.8, y: 10 },
-            ],
-            tense ? '#ffef8c' : '#ffd569',
-        );
-        line(
-            ctx,
-            [
-                { x: -6, y: 19 },
-                { x: 0, y: 17 },
-                { x: 6, y: 19 },
-            ],
-            '#32272c',
-            2.1,
-        );
-        for (const [x, y, h, sway] of [
-            [-25, -7, 20, -9],
-            [25, -7, 20, 9],
-            [0, -10, 31, 0],
-        ]) {
-            const crown = [
-                { x: x - 8, y: y + 3 },
-                { x: x - 9, y: y - h * 0.38 },
-                { x: x + sway, y: y - h },
-                { x: x + 8, y: y - h * 0.42 },
-                { x: x + 9, y: y + 1 },
-                { x: x, y: y + 5 },
-            ];
-            polygon(ctx, crown, '#c26a4a', '#58413f');
-            polygon(
-                ctx,
-                [crown[0], crown[1], crown[2], { x: x - 1, y: y - h * 0.38 }, crown[5]],
-                '#ffd77d',
-            );
-            line(
-                ctx,
-                [
-                    { x: x + sway * 0.46, y: y - h * 0.48 },
-                    { x: x + sway, y: y - h + 3 },
-                ],
-                '#ffedb2',
-                2.3,
-            );
         }
         ctx.restore();
     }
@@ -4819,7 +4640,7 @@ export function createMineView(canvas, touchControls) {
             line(ctx, [rune, { x: rune.x - 11, y: rune.y - height }], '#9ff9df', 4);
             ellipse(ctx, rune.x, rune.y, 13, 7, '#76cfb9');
         }
-        // 처치 연출: 작아진 돔이 ^_^ 얼굴로 앉아 있고 왕관에 꽃이 핀다.
+        // 처치 연출: 작아진 돔이 ^_^ 얼굴로 앉아 있고 표면에 꽃이 핀다.
         const pop = 1 - (1 - Math.min(1, age / 420)) ** 3;
         const defeatedBody = {
             x: victoryMark?.at === at ? victoryMark.x : worldCenter.x,
