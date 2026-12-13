@@ -757,8 +757,8 @@ const marks = Array.from({ length: 275 }, () => ({
 }));
 
 /* ───── 암석 재질 ───── */
-const FACE_Z = 13;
-const rockCapScale = 0.5;
+const FACE_Z = 15;
+const rockCapScale = 0.44;
 function hex(c) {
     const n = parseInt(c.slice(1, 7), 16);
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
@@ -771,11 +771,11 @@ function mix(a, b, t) {
 }
 function stonePalette(base, mineral) {
     return {
-        cap: mix(base, '#fbf3df', 0.32),
-        lit: mix(base, '#fff6e0', 0.2),
+        cap: mix(base, '#fbf3df', 0.38),
+        lit: mix(base, '#fff6e0', 0.3),
         mid: base,
-        shade: mix(base, '#2f3a33', 0.28),
-        deep: mix(base, '#1f2925', 0.48),
+        shade: mix(base, '#2f3a33', 0.36),
+        deep: mix(base, '#1f2925', 0.56),
         line: mix(base, '#1d221f', 0.62),
         cut: mix(mix(base, '#3a302c', 0.5), mineral?.dark ?? base, 0.25),
         cutDeep: mix(base, '#231c1a', 0.66),
@@ -1058,13 +1058,16 @@ export function createMineView(canvas, touchControls) {
                 remaining -= lengths[i];
             }
             if (shown.length < 2) continue;
-            line(ctx, shown, palette.cutDeep, armed ? 5 : 3);
+            line(ctx, shown, palette.cutDeep, armed ? 6.5 : 3.6);
             if (armed) {
                 const pulse = reducedMotion.matches ? 0.85 : 0.65 + 0.35 * Math.sin(time / 110);
+                ctx.globalAlpha = pulse * 0.45;
+                line(ctx, shown, '#ffb84d', 5 + pulse * 2.4);
                 ctx.globalAlpha = pulse;
-                line(ctx, shown, '#ffde82', 2.2 + pulse * 1.4);
+                line(ctx, shown, '#ffde82', 2.6 + pulse * 1.4);
+                line(ctx, shown, '#fff8dc', 1.1);
                 ctx.globalAlpha = 1;
-            } else if (active) line(ctx, shown, palette.veinLight, 1.1);
+            } else if (active) line(ctx, shown, palette.veinLight, 1.6);
         }
     }
     function fractureDetail(target, state, palette, map) {
@@ -1427,25 +1430,69 @@ export function createMineView(canvas, touchControls) {
         polygon(
             ctx,
             o.points.map((p) => {
-                const s = project({ x: c.x + (p.x - c.x) * 1.12, y: c.y + (p.y - c.y) * 1.12 }, 0);
-                return { x: s.x + 7, y: s.y + 6 };
+                const s = project({ x: c.x + (p.x - c.x) * 1.16, y: c.y + (p.y - c.y) * 1.16 }, 0);
+                return { x: s.x + 9, y: s.y + 7 };
             }),
-            '#2f45355c',
+            '#2c423370',
         );
         ctx.restore();
         if (o.blink) {
             ctx.save();
             ctx.filter = hitstopBlinkFilter;
         }
-        // 옆면(앞쪽만)
+        // 옆면(앞쪽만): 아래로 갈수록 어두워지는 지층선으로 두께감을 준다
         for (const e of edges) {
             if (e.nn.y <= 0.05) continue;
             const j = (e.i + 1) % n;
             const tone = e.cut
                 ? pal.cutDeep
-                : mix(pal.shade, pal.deep, Math.min(1, Math.max(0, 0.5 - e.lit * 0.6)));
+                : mix(pal.shade, pal.deep, Math.min(1, Math.max(0, 0.55 - e.lit * 0.7)));
             const quad = [rim[e.i], rim[j], foot[j], foot[e.i]];
             polygon(ctx, quad, tone);
+            if (!e.cut) {
+                for (const f of [0.42, 0.72]) {
+                    const a = {
+                        x: rim[e.i].x + (foot[e.i].x - rim[e.i].x) * f,
+                        y: rim[e.i].y + (foot[e.i].y - rim[e.i].y) * f,
+                    };
+                    const b = {
+                        x: rim[j].x + (foot[j].x - rim[j].x) * f,
+                        y: rim[j].y + (foot[j].y - rim[j].y) * f,
+                    };
+                    ctx.globalAlpha = 0.16 + f * 0.14;
+                    line(ctx, [a, b], pal.deep, 1.1);
+                }
+                ctx.globalAlpha = 1;
+            }
+        }
+        // 발치 이끼·풀: 메뉴 아트의 이끼 낀 돌과 톤을 맞춘다
+        if (o.moss) {
+            const rnd = seeded(hashPoint(c.x, c.y));
+            for (const e of edges) {
+                if (e.nn.y <= 0.25 || rnd() < 0.35) continue;
+                const j = (e.i + 1) % n;
+                const t = 0.2 + rnd() * 0.6;
+                const bx = foot[e.i].x + (foot[j].x - foot[e.i].x) * t;
+                const by = foot[e.i].y + (foot[j].y - foot[e.i].y) * t;
+                const rx = 4 + rnd() * 5;
+                ctx.globalAlpha = 0.75;
+                ellipse(ctx, bx, by - 1, rx, rx * 0.34, '#74975a');
+                ellipse(ctx, bx - rx * 0.3, by - 2.4, rx * 0.55, rx * 0.22, '#93b96b');
+                ctx.globalAlpha = 0.9;
+                for (let g = 0; g < 3; g++) {
+                    const gx = bx + (rnd() - 0.5) * rx * 1.4;
+                    line(
+                        ctx,
+                        [
+                            { x: gx, y: by },
+                            { x: gx + (rnd() - 0.5) * 3, y: by - 4 - rnd() * 3 },
+                        ],
+                        '#5d8148',
+                        1.1,
+                    );
+                }
+                ctx.globalAlpha = 1;
+            }
         }
         const facet = (e) => {
             const j = (e.i + 1) % n;
@@ -1453,11 +1500,14 @@ export function createMineView(canvas, touchControls) {
             let tone;
             if (e.cut) tone = pal.cut;
             else {
-                const b = e.lit + 0.18;
+                // 면마다 고정 지터를 섞어 균일한 고리처럼 보이지 않게 한다
+                const mid = o.points[e.i];
+                const jitter = ((hashPoint(mid.x, mid.y) % 100) / 100 - 0.5) * 0.16;
+                const b = e.lit * 1.3 + 0.12 + jitter;
                 tone =
                     b > 0
                         ? mix(pal.mid, pal.lit, Math.min(1, b))
-                        : mix(pal.mid, pal.shade, Math.min(1, -b));
+                        : mix(pal.mid, pal.deep, Math.min(1, -b * 0.85));
             }
             polygon(ctx, quad, tone);
             if (!e.cut) return;
@@ -1488,7 +1538,17 @@ export function createMineView(canvas, touchControls) {
         const back = edges.filter((e) => e.nn.y < 0).sort((a, b) => a.nn.y - b.nn.y);
         const front = edges.filter((e) => e.nn.y >= 0).sort((a, b) => a.nn.y - b.nn.y);
         for (const e of back) facet(e);
-        polygon(ctx, cap, pal.cap);
+        // 캡은 평면 단색 대신 좌상단 광원 그라데이션으로 돔처럼 읽히게 한다
+        const capGrad = ctx.createLinearGradient(
+            Math.min(...cap.map((p) => p.x)),
+            Math.min(...cap.map((p) => p.y)),
+            Math.max(...cap.map((p) => p.x)),
+            Math.max(...cap.map((p) => p.y)),
+        );
+        capGrad.addColorStop(0, mix(pal.cap, '#fffdf2', 0.35));
+        capGrad.addColorStop(0.55, pal.cap);
+        capGrad.addColorStop(1, mix(pal.cap, pal.shade, 0.5));
+        polygon(ctx, cap, capGrad);
         for (const e of front) facet(e);
         if (o.flash > 0) {
             ctx.save();
@@ -1496,10 +1556,10 @@ export function createMineView(canvas, touchControls) {
             polygon(ctx, rim, '#fff1bf');
             ctx.restore();
         }
-        // 면 사이 모서리: 각진 돌로 읽히게
-        ctx.globalAlpha = 0.35;
+        // 면 사이 모서리: 각진 돌로 읽히되 와이어프레임처럼 보이지 않게 옅게
+        ctx.globalAlpha = 0.26;
         for (let i = 0; i < n; i++) line(ctx, [rim[i], cap[i]], pal.line, 0.9);
-        ctx.globalAlpha = 0.5;
+        ctx.globalAlpha = 0.38;
         ctx.lineWidth = 1;
         polygon(ctx, cap, null, pal.line);
         ctx.globalAlpha = 1;
@@ -1530,9 +1590,9 @@ export function createMineView(canvas, touchControls) {
         for (const e of edges) {
             const j = (e.i + 1) % n;
             if (e.cut) line(ctx, [rim[e.i], rim[j]], pal.grain, 1.6);
-            else if (e.lit > 0.45) {
-                ctx.globalAlpha = 0.6;
-                line(ctx, [rim[e.i], rim[j]], '#fff7e2', 1.2);
+            else if (e.lit > 0.32) {
+                ctx.globalAlpha = 0.75;
+                line(ctx, [rim[e.i], rim[j]], '#fff7e2', 1.6);
                 ctx.globalAlpha = 1;
             }
         }
@@ -1548,8 +1608,9 @@ export function createMineView(canvas, touchControls) {
     function veinsFor(ore) {
         let v = veinCache.get(ore);
         if (v) return v;
-        const rnd = seeded(hashText(ore.id));
-        const crystals = Array.from({ length: 7 }, () => {
+        // 개체(uid)마다 광맥 배치를 달리해 같은 티어 돌이 복붙처럼 보이지 않게 한다
+        const rnd = seeded(hashText(ore.id + ':' + (ore.uid ?? 0)));
+        const crystals = Array.from({ length: 8 }, () => {
             const a = rnd() * TAU,
                 d = Math.sqrt(rnd()) * ore.r * 0.78;
             return {
@@ -1573,14 +1634,14 @@ export function createMineView(canvas, touchControls) {
             }
             return pts;
         });
-        const specks = Array.from({ length: 34 }, () => {
+        const specks = Array.from({ length: 46 }, () => {
             const a = rnd() * TAU,
                 d = Math.sqrt(rnd()) * ore.r;
             return {
                 x: Math.cos(a) * d,
                 y: Math.sin(a) * d,
                 dark: rnd() < 0.6,
-                r: 0.8 + rnd() * 1.4,
+                r: 1 + rnd() * 1.9,
             };
         });
         v = { crystals, streaks, specks };
@@ -1605,6 +1666,17 @@ export function createMineView(canvas, touchControls) {
             polygon(ctx, [body[0], body[1], tip, { x: bx, y: y - h * 0.5 }], pal.veinLight);
             ctx.lineWidth = 0.8;
             polygon(ctx, body, null, pal.veinDark);
+            // 결정 끝 반짝임
+            ctx.globalAlpha = 0.9;
+            ellipse(
+                ctx,
+                tip.x,
+                tip.y + 1,
+                Math.max(0.8, size * 0.7),
+                Math.max(0.8, size * 0.7),
+                '#ffffff',
+            );
+            ctx.globalAlpha = 1;
         }
     }
     // 새 단면 기억: 이번 판에서 생긴 절단선 꼭짓점. 변의 두 끝이 모두 절단점이면 그 변은 단면.
@@ -1717,6 +1789,19 @@ export function createMineView(canvas, touchControls) {
             }
         }
         if (s >= 5) {
+            if (!tense) {
+                ctx.globalAlpha = 0.32;
+                for (const side of [-1, 1])
+                    ellipse(
+                        ctx,
+                        p.x + (side * 0.78 + gaze * 0.2) * s,
+                        p.y + s * 0.22,
+                        s * 0.2,
+                        s * 0.11,
+                        '#f2a18c',
+                    );
+                ctx.globalAlpha = 1;
+            }
             ellipse(
                 ctx,
                 p.x + gaze * s * 0.13,
@@ -1883,14 +1968,20 @@ export function createMineView(canvas, touchControls) {
             !bodyRecoil.x &&
             !bodyRecoil.y &&
             (age < 0 || age >= 90)
-                ? ore.id + ':' + ore.polygon.length + ':' + layout.turned
+                ? ore.id +
+                  ':' +
+                  ore.polygon.length +
+                  ':' +
+                  layout.turned +
+                  ':' +
+                  ((ore.uid ?? 0) % 4)
                 : null;
         const distant = distantRockCache.get(distantKey);
         if (distant) {
             if (lodeCreature) drawLodeCreatureFeet(anchor, ore, ore.r, faceTime);
             drawDistantRock(distant, anchor, ore.r);
             if (lodeCreature) {
-                const crown = project(ore, FACE_Z + Math.max(6, Math.min(22, ore.r * 0.27)));
+                const crown = project(ore, FACE_Z + Math.max(7, Math.min(26, ore.r * 0.33)));
                 drawGoldLodeCrown(crown, ore, ore.r, bodyRecoil, blink);
             }
             return;
@@ -1904,7 +1995,7 @@ export function createMineView(canvas, touchControls) {
             y: ore.y + v.x * sin + v.y * cos,
         });
         const R = detail.radius;
-        const H = Math.max(6, Math.min(22, R * 0.27));
+        const H = Math.max(7, Math.min(26, R * 0.33));
         if (lodeCreature) drawLodeCreatureFeet(anchor, ore, R, faceTime);
         const options = () => ({
             points: local.map(toWorld),
@@ -1914,6 +2005,7 @@ export function createMineView(canvas, touchControls) {
             H,
             k: rockCapScale,
             palette: pal,
+            moss: !ore.guardian && color.tier <= 1,
             outline: ore.guardian ? 3.2 : 2.45,
             blink,
             recoil: bodyRecoil,
@@ -1929,7 +2021,7 @@ export function createMineView(canvas, touchControls) {
                         q.y,
                         s.r,
                         s.r * 0.7,
-                        s.dark ? pal.shade + '99' : pal.cap + 'aa',
+                        s.dark ? pal.deep + '8c' : pal.lit + 'b3',
                     );
                 }
                 for (const streak of detail.streaks) {
@@ -1938,16 +2030,30 @@ export function createMineView(canvas, touchControls) {
                         const w = toWorld(p);
                         return P(w, zAt(w));
                     });
-                    ctx.globalAlpha = 0.5;
-                    line(ctx, pts, pal.vein, 2.2);
-                    ctx.globalAlpha = 0.45;
-                    line(ctx, pts, pal.veinLight, 0.9);
+                    ctx.globalAlpha = 0.32;
+                    line(ctx, pts, pal.vein, 4.4);
+                    ctx.globalAlpha = 0.75;
+                    line(ctx, pts, pal.vein, 2.4);
+                    ctx.globalAlpha = 0.8;
+                    line(ctx, pts, pal.veinLight, 1.1);
                     ctx.globalAlpha = 1;
                 }
                 for (const cr of detail.crystals) {
                     const w = toWorld(cr);
                     const q = P(w, zAt(w));
-                    const tierSize = cr.s * (0.75 + color.tier * 0.22);
+                    const tierSize = cr.s * (0.95 + color.tier * 0.26);
+                    if (color.tier >= 2) {
+                        ctx.globalAlpha = 0.22;
+                        ellipse(
+                            ctx,
+                            q.x,
+                            q.y - 3 * tierSize,
+                            7 * tierSize,
+                            5 * tierSize,
+                            pal.veinLight,
+                        );
+                        ctx.globalAlpha = 1;
+                    }
                     ellipse(ctx, q.x, q.y + 0.5, 4.5 * tierSize, 2 * tierSize, pal.deep + '88');
                     crystalTuft(
                         q.x,
@@ -2036,8 +2142,11 @@ export function createMineView(canvas, touchControls) {
         if (primed && !ore.boss) {
             const pulse = reducedMotion.matches ? 0.8 : 0.55 + 0.45 * Math.sin(time / 120);
             ctx.save();
+            ctx.globalAlpha = pulse * 0.4;
+            ctx.lineWidth = 5;
+            ellipse(ctx, anchor.x, anchor.y + 4, ore.r * 1.2, ore.r * 0.62, null, '#ffb84d');
             ctx.globalAlpha = pulse;
-            ctx.lineWidth = 2.6;
+            ctx.lineWidth = 3;
             ellipse(ctx, anchor.x, anchor.y + 4, ore.r * 1.14, ore.r * 0.58, null, '#ffcf5b');
             ctx.restore();
         }
