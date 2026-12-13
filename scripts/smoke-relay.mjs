@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { encodeHeldInput } from '../src/online/input-codec.js';
 import { MINE_COMPATIBILITY, MINE_TICK_RATE } from '../src/online/network-settings.js';
 import { createMineReplica } from '../src/online/replica.js';
-import { createRegionInputClient } from '../src/vendor/gamekit/region-sync.js';
+import {
+    createRegionCommandInbox,
+    createRegionInputClient,
+} from '../src/vendor/gamekit/multiplayer.js';
 import {
     CHANNEL_JOIN_CLOSE_CODES,
     matchesMultiplayerVersion,
@@ -57,7 +60,10 @@ function connect(hello) {
     };
     socket.addEventListener('message', ({ data }) => {
         if (typeof data !== 'string') {
-            for (const listener of client.listeners) listener(new Uint8Array(data));
+            const bytes = new Uint8Array(data);
+            if (!client.inbox?.receive(bytes)) {
+                for (const listener of client.listeners) listener(bytes);
+            }
             return;
         }
         const message = JSON.parse(data);
@@ -71,10 +77,16 @@ function connect(hello) {
                 playerId: client.playerId,
                 onHash: (report) => client.send({ type: 'hash', ...report }),
             });
-            const replica = client.session.start(message);
+            const rollback = client.session.start(message);
             client.sequence = message.sequenceBase;
+            client.inbox = createRegionCommandInbox({
+                replica: rollback.replica,
+                onCommand(command) {
+                    client.session.receiveAcceptedCommand(command);
+                },
+            });
             client.input = createRegionInputClient({
-                replica,
+                replica: rollback.replica,
                 localPlayerId: client.playerId,
                 observer: true,
                 transport: {
@@ -86,6 +98,9 @@ function connect(hello) {
                         client.listeners.add(listener);
                         return () => client.listeners.delete(listener);
                     },
+                },
+                onReservation(receipt) {
+                    client.session.rejectReservation(receipt);
                 },
             });
         } else if (message.type === 'membership') {
@@ -129,15 +144,21 @@ async function checkAdmission() {
     try {
         const deadline = Date.now() + 15000;
         while (Date.now() < deadline) {
-            client.session?.advance();
+            client.session?.advance(performance.now());
             if (client.session?.ready) break;
             await sleep(20);
         }
         assert.ok(client.session?.ready, 'replica must become ready from sealed batches');
         const startTick = client.session.tick;
-        assert.ok(client.input.submit(++client.sequence, encodeHeldInput(1, 0)));
+        assert.ok(
+            client.session.submitLocal(
+                ++client.sequence,
+                encodeHeldInput(1, 0),
+                client.input.submit,
+            ),
+        );
         while (Date.now() < deadline && client.session.tick < startTick + 15) {
-            client.session.advance();
+            client.session.advance(performance.now());
             await sleep(20);
         }
         assert.ok(client.session.tick >= startTick + 15, 'sealed ticks must keep advancing');

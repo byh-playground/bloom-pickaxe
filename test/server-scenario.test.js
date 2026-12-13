@@ -5,7 +5,10 @@ import { startLocalMine } from '../server/local.js';
 import { encodeHeldInput } from '../src/online/input-codec.js';
 import { MINE_COMPATIBILITY, MINE_TICK_RATE } from '../src/online/network-settings.js';
 import { createMineReplica } from '../src/online/replica.js';
-import { createRegionInputClient } from '../src/vendor/gamekit/region-sync.js';
+import {
+    createRegionCommandInbox,
+    createRegionInputClient,
+} from '../src/vendor/gamekit/multiplayer.js';
 import { CHANNEL_JOIN_CLOSE_CODES } from '../src/vendor/gamekit/transport.js';
 
 const guestA = { nickname: '광부 갑', displayId: 'AAAA' };
@@ -33,12 +36,19 @@ function connect(url, guest, extra = {}) {
             socket.send(JSON.stringify(frame));
         },
         submitHeld(x, y) {
-            return client.input?.submit(++client.sequence, encodeHeldInput(x, y));
+            const next = client.sequence + 1;
+            if (!client.session?.submitLocal(next, encodeHeldInput(x, y), client.input.submit))
+                return false;
+            client.sequence = next;
+            return true;
         },
     };
     socket.on('message', (data, isBinary) => {
         if (isBinary) {
-            for (const listener of client.listeners) listener(new Uint8Array(data));
+            const bytes = new Uint8Array(data);
+            if (!client.inbox?.receive(bytes)) {
+                for (const listener of client.listeners) listener(bytes);
+            }
             return;
         }
         const message = JSON.parse(data.toString());
@@ -52,10 +62,16 @@ function connect(url, guest, extra = {}) {
                 playerId: client.playerId,
                 onHash: (report) => client.send({ type: 'hash', ...report }),
             });
-            const replica = client.session.start(message);
+            const rollback = client.session.start(message);
             client.sequence = message.sequenceBase;
+            client.inbox = createRegionCommandInbox({
+                replica: rollback.replica,
+                onCommand(command) {
+                    client.session.receiveAcceptedCommand(command);
+                },
+            });
             client.input = createRegionInputClient({
-                replica,
+                replica: rollback.replica,
                 localPlayerId: client.playerId,
                 observer: true,
                 transport: {
@@ -67,6 +83,9 @@ function connect(url, guest, extra = {}) {
                         client.listeners.add(listener);
                         return () => client.listeners.delete(listener);
                     },
+                },
+                onReservation(receipt) {
+                    client.session.rejectReservation(receipt);
                 },
             });
         } else if (message.type === 'membership') {
@@ -84,7 +103,7 @@ function connect(url, guest, extra = {}) {
     client.waitReady = async (label) => {
         const deadline = Date.now() + 10000;
         while (Date.now() < deadline) {
-            client.session?.advance();
+            client.session?.advance(performance.now());
             if (client.session?.ready) return;
             await sleep(20);
         }
@@ -93,10 +112,10 @@ function connect(url, guest, extra = {}) {
     client.advanceFor = async (ms) => {
         const until = Date.now() + ms;
         while (Date.now() < until) {
-            client.session?.advance();
+            client.session?.advance(performance.now());
             await sleep(16);
         }
-        client.session?.advance();
+        client.session?.advance(performance.now());
     };
     return client;
 }
@@ -104,12 +123,14 @@ function connect(url, guest, extra = {}) {
 async function syncTicks(x, y) {
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
-        x.session.advance();
-        y.session.advance();
-        if (x.session.tick === y.session.tick) return;
+        x.session.advance(performance.now());
+        y.session.advance(performance.now());
+        // Predicted heads pace independently; the confirmed boundary is
+        // the shared timeline both replicas must agree on.
+        if (x.session.confirmedTick === y.session.confirmedTick) return;
         await sleep(10);
     }
-    throw Error(`ticks did not converge: ${x.session.tick} vs ${y.session.tick}`);
+    throw Error(`ticks did not converge: ${x.session.confirmedTick} vs ${y.session.confirmedTick}`);
 }
 
 test('local mine relay server scenario', { timeout: 40000 }, async (t) => {
@@ -150,7 +171,7 @@ test('local mine relay server scenario', { timeout: 40000 }, async (t) => {
     a.submitHeld(0, 0);
     await Promise.all([a.advanceFor(400), b.advanceFor(400)]);
     await syncTicks(a, b);
-    assert.equal(a.session.world.stateHash(), b.session.world.stateHash());
+    assert.equal(a.session.checkpoint().snapshot, b.session.checkpoint().snapshot);
 
     // Emotes broadcast to the other player only.
     a.send({ type: 'emote', id: 1 });
@@ -175,7 +196,7 @@ test('local mine relay server scenario', { timeout: 40000 }, async (t) => {
     assert.equal(resumed.channel, b.channel);
     await Promise.all([a.advanceFor(400), resumed.advanceFor(400)]);
     await syncTicks(a, resumed);
-    assert.equal(a.session.world.stateHash(), resumed.session.world.stateHash());
+    assert.equal(a.session.checkpoint().snapshot, resumed.session.checkpoint().snapshot);
 
     // A bogus resume ticket is an invalid session, not a fresh admission.
     const bogus = connect(socketUrl, guestB, {

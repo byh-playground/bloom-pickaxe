@@ -17,8 +17,9 @@ import { DEFAULT_EMOTES } from './vendor/gamekit/emotes.js';
 //
 // Offline runs the identical world (createMineWorld with online:false) at
 // the fixed 30 TPS tick; online runs the same deterministic world as a
-// replica of the channel, driven by sealed input batches from the relay,
-// and renders confirmed ticks through interpolation + prediction.
+// replica of the channel, predicting ahead of the relay's sealed batches
+// with rollback, and renders the predicted head through 1-tick
+// interpolation.
 export function createGameSession({
     mode,
     seed,

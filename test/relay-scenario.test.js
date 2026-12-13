@@ -17,8 +17,8 @@ test('인풋 릴레이: 두 복제본이 같은 해시로 동기화된다', () =
     b.submitHeld(0, 1);
     b.submitAttack();
     pulse(300);
-    assert.equal(a.session.tick, b.session.tick);
-    assert.equal(a.session.world.stateHash(), b.session.world.stateHash());
+    assert.equal(a.session.confirmedTick, b.session.confirmedTick);
+    assert.equal(a.session.checkpoint().snapshot, b.session.checkpoint().snapshot);
     assert.equal(a.desyncs.length + b.desyncs.length, 0);
 });
 
@@ -42,8 +42,8 @@ test('인풋 릴레이: 재접속하면 같은 플레이어로 체크포인트 �
     pulse(120);
     assert.equal(resumed.playerId, playerId);
     assert.ok(resumed.session.ready);
-    assert.equal(a.session.tick, resumed.session.tick);
-    assert.equal(a.session.world.stateHash(), resumed.session.world.stateHash());
+    assert.equal(a.session.confirmedTick, resumed.session.confirmedTick);
+    assert.equal(a.session.checkpoint().snapshot, resumed.session.checkpoint().snapshot);
 });
 
 test('인풋 릴레이: 버전 불일치는 4409로 거부된다', () => {
@@ -63,8 +63,8 @@ test('인풋 릴레이: 인풋 없는 플레이어가 채널을 멈추지 않는
     // The silent player never submits; sealing must not wait for them.
     pulse(180);
     assert.ok(a.session.snapshot().player.x > startX + 30, '이동이 반영돼야 한다');
-    assert.equal(a.session.tick, silent.session.tick);
-    assert.equal(a.session.world.stateHash(), silent.session.world.stateHash());
+    assert.equal(a.session.confirmedTick, silent.session.confirmedTick);
+    assert.equal(a.session.checkpoint().snapshot, silent.session.checkpoint().snapshot);
 });
 
 test('인풋 릴레이: 해시가 갈라지면 소수 쪽에 재동기화를 알린다', () => {
