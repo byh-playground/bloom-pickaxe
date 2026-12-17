@@ -726,6 +726,7 @@ export function createGameSession({
     function reportLaunchError(message) {
         if (destroyed) return;
         resetButton.disabled = true;
+        void host?.close();
         updateText(connectionStatus, '실행 실패');
         updateText(status, '채굴터를 실행하지 못했어요. 메뉴로 나갔다가 다시 시작해 주세요.');
         console.error(message);

@@ -44,6 +44,8 @@ const joinTimeoutMs = 20_000;
 const reconnectBaseMs = 800;
 const reconnectCapMs = 12_000;
 const maxDesyncResyncs = 3;
+// Browser WebSocket.close permits 1000 or app codes (3000–4999), not 1002/1012.
+const syncCloseCode = 4412;
 
 export function createOnlineClient({
     url,
@@ -140,14 +142,14 @@ export function createOnlineClient({
             },
             onReservation(receipt) {
                 if (receipt.status === 'disabled') {
-                    connection.close(1012, 'Reservation unsupported');
+                    connection.close(syncCloseCode, 'Reservation unsupported');
                     return;
                 }
                 session.rejectReservation(receipt);
                 if (receipt.sequence === lastHeldSequence && receipt.status !== 'accepted')
                     retryHeld = true;
             },
-            onError: () => connection.close(1012, 'Input continuity lost'),
+            onError: () => connection.close(syncCloseCode, 'Input continuity lost'),
         });
     }
 
@@ -272,7 +274,7 @@ export function createOnlineClient({
                         for (const listener of inputListeners) listener(bytes);
                     }
                 } catch {
-                    connection.close(1012, 'Input continuity lost');
+                    connection.close(syncCloseCode, 'Input continuity lost');
                 }
                 return;
             }
@@ -280,7 +282,7 @@ export function createOnlineClient({
             try {
                 packet = JSON.parse(data);
             } catch {
-                connection.close(1002);
+                connection.close(syncCloseCode, 'Invalid relay message');
                 return;
             }
             try {
@@ -307,13 +309,13 @@ export function createOnlineClient({
                     if (desyncResyncs >= maxDesyncResyncs) {
                         wanted = false;
                         setPhase('incompatible', 'desync');
-                        connection.close(1012, 'Desync');
+                        connection.close(syncCloseCode, 'Desync');
                         return;
                     }
                     desyncResyncs++;
                     // Rebuild from a majority checkpoint through the normal
                     // resume path; the seat and player survive.
-                    connection.close(1012, 'Desync resync');
+                    connection.close(syncCloseCode, 'Desync resync');
                 } else if (packet.type === 'emote') {
                     const from = packet.playerId;
                     const id = packet.id;
@@ -322,7 +324,7 @@ export function createOnlineClient({
                     }
                 }
             } catch {
-                connection.close(1012, 'Sync error');
+                connection.close(syncCloseCode, 'Sync error');
             }
             // Unknown frame types are ignored for forward compatibility.
         });
@@ -426,7 +428,7 @@ export function createOnlineClient({
                 try {
                     session.advance(now);
                 } catch {
-                    socket?.close(1012, 'Sync error');
+                    socket?.close(syncCloseCode, 'Sync error');
                 }
                 if (retryHeld && phase === 'online' && session.sealedThrough > lastHeldAttempt) {
                     retryHeld = false;
