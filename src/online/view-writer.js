@@ -4,14 +4,18 @@ export class MineViewWriter {
     #io;
     #rockShapes = new Map();
     #playedMarks = new Map();
+    #compareAfterRollback = false;
 
     constructor(io) {
         this.#io = io;
     }
 
     reset(sceneChanged) {
-        this.#rockShapes.clear();
-        if (sceneChanged) this.#playedMarks.clear();
+        if (sceneChanged) {
+            this.#rockShapes.clear();
+            this.#playedMarks.clear();
+        }
+        this.#compareAfterRollback = !sceneChanged;
         this.#io.emitFrameBoundary({ type: 'resetView', sceneChanged });
     }
 
@@ -19,15 +23,21 @@ export class MineViewWriter {
         if (!snapshot) return;
         const shapes = [];
         const current = new Map();
-        const rocks = snapshot.rocks.map(({ polygon, seam, ...rock }) => {
-            current.set(rock.uid, rock.geometryRevision);
-            if (
-                !this.#rockShapes.has(rock.uid) ||
-                this.#rockShapes.get(rock.uid) !== rock.geometryRevision
-            )
-                shapes.push({ uid: rock.uid, polygon, seam });
+        const rocks = snapshot.rocks.map(({ polygon, seam, cracks, ...rock }) => {
+            const previous = this.#rockShapes.get(rock.uid);
+            const revision = rock.geometryRevision;
+            if (previous?.revision === revision && previous && !this.#compareAfterRollback) {
+                current.set(rock.uid, previous);
+                return rock;
+            }
+            // A corrected timeline can reuse a revision number for a different crack.
+            const signature = JSON.stringify([polygon, seam, cracks]);
+            current.set(rock.uid, { revision, signature });
+            if (previous?.signature !== signature)
+                shapes.push({ uid: rock.uid, polygon, seam, cracks });
             return rock;
         });
+        this.#compareAfterRollback = false;
         const marks = [];
         for (const mark of snapshot.marks) {
             if (this.#playedMarks.has(mark.eventId)) continue;

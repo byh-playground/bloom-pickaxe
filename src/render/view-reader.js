@@ -12,13 +12,15 @@ export class MineViewReader {
 
     accept(event) {
         if (event.type === 'resetView') {
-            this.#shapes.clear();
-            if (event.sceneChanged) this.#marks.clear();
-            this.#presentation.reset();
+            if (event.sceneChanged) {
+                this.#shapes.clear();
+                this.#marks.clear();
+            }
+            this.#presentation.reset(event.sceneChanged);
         } else if (event.type === 'shapes') {
             for (const uid of event.retired) this.#shapes.delete(uid);
-            for (const { uid, polygon, seam } of event.shapes)
-                this.#shapes.set(uid, { polygon, seam });
+            for (const { uid, polygon, seam, cracks } of event.shapes)
+                this.#shapes.set(uid, { polygon, seam, cracks });
         } else if (event.type === 'marks') {
             for (const mark of event.marks) this.#marks.set(mark.eventId, mark);
         } else {

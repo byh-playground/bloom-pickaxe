@@ -183,16 +183,32 @@ export function createPlayback(delayMs = playbackDelayMs, metrics) {
                 .filter(Boolean),
         };
     }
-    return { push, sample };
+    return {
+        push,
+        sample,
+        reset(clearActors) {
+            frames.length = 0;
+            time =
+                lastFrameAt =
+                firstFrameAt =
+                previous =
+                lastArrival =
+                lastSnapshotTime =
+                    undefined;
+            targetDelay = delayMs;
+            network = started = false;
+            if (clearActors) display.clear();
+        },
+    };
 }
 
 export function createMinePresentation({ online, metrics }) {
-    let playback, state, displayedPlayer, miningTransition;
-    const reset = () => {
-        playback = createPlayback(playbackDelayMs, metrics);
+    const playback = createPlayback(playbackDelayMs, metrics);
+    let state, displayedPlayer, miningTransition;
+    const reset = (clearActors) => {
+        playback.reset(clearActors);
         state = displayedPlayer = miningTransition = undefined;
     };
-    reset();
     return {
         reset,
         push(snapshot, now) {
