@@ -1,3 +1,4 @@
+import { tickRate as MINE_TICK_RATE, tickMs as MINE_TICK_MS } from '../world/rules.js';
 import { VERSION } from '../version.js';
 
 // Deterministic input-relay contract shared by the client, the local server,
@@ -21,8 +22,7 @@ import { VERSION } from '../version.js';
 // wire format untouched, so the protocol stays pickaxe-mine-3 and only
 // the product version moves.
 export const MINE_PROTOCOL = 'pickaxe-mine-3';
-export const MINE_TICK_RATE = 30;
-export const MINE_TICK_MS = 1000 / MINE_TICK_RATE;
+export { MINE_TICK_RATE, MINE_TICK_MS };
 // The relay clock pulses at twice the tick rate so accepted commands flush
 // as early command frames quickly; sealing runs at 20 Hz, alternating
 // 2-tick and 1-tick batches, and sends only a compact seal frame because

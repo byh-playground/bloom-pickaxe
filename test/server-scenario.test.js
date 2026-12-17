@@ -120,17 +120,31 @@ function connect(url, guest, extra = {}) {
     return client;
 }
 
-async function syncTicks(x, y) {
+async function assertSameCheckpoint(x, y) {
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
         x.session.advance(performance.now());
         y.session.advance(performance.now());
-        // Predicted heads pace independently; the confirmed boundary is
-        // the shared timeline both replicas must agree on.
-        if (x.session.confirmedTick === y.session.confirmedTick) return;
+        // An authoritative boundary is not necessarily the retained rollback base.
+        // Compare exactly the same donated tick; never compare two different worlds
+        // merely because both replicas have applied the same number of sealed ticks.
+        if (x.session.rollback.rollbackBaseTick === y.session.rollback.rollbackBaseTick) {
+            const left = x.session.checkpoint();
+            const right = y.session.checkpoint();
+            if (left && right) {
+                assert.equal(left.tick, right.tick);
+                assert.ok(
+                    left.snapshot === right.snapshot,
+                    `checkpoint mismatch at tick ${left.tick}`,
+                );
+                return;
+            }
+        }
         await sleep(10);
     }
-    throw Error(`ticks did not converge: ${x.session.confirmedTick} vs ${y.session.confirmedTick}`);
+    throw Error(
+        `checkpoint ticks did not converge: ${x.session.rollback.rollbackBaseTick} vs ${y.session.rollback.rollbackBaseTick}`,
+    );
 }
 
 test('local mine relay server scenario', { timeout: 40000 }, async (t) => {
@@ -170,8 +184,7 @@ test('local mine relay server scenario', { timeout: 40000 }, async (t) => {
     assert.ok(moved > 30, `player should move under input (moved ${moved})`);
     a.submitHeld(0, 0);
     await Promise.all([a.advanceFor(400), b.advanceFor(400)]);
-    await syncTicks(a, b);
-    assert.equal(a.session.checkpoint().snapshot, b.session.checkpoint().snapshot);
+    await assertSameCheckpoint(a, b);
 
     // Emotes broadcast to the other player only.
     a.send({ type: 'emote', id: 1 });
@@ -195,8 +208,7 @@ test('local mine relay server scenario', { timeout: 40000 }, async (t) => {
     assert.equal(resumed.playerId, b.playerId);
     assert.equal(resumed.channel, b.channel);
     await Promise.all([a.advanceFor(400), resumed.advanceFor(400)]);
-    await syncTicks(a, resumed);
-    assert.equal(a.session.checkpoint().snapshot, resumed.session.checkpoint().snapshot);
+    await assertSameCheckpoint(a, resumed);
 
     // A bogus resume ticket is an invalid session, not a fresh admission.
     const bogus = connect(socketUrl, guestB, {

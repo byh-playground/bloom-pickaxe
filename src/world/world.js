@@ -1,3 +1,21 @@
+import {
+    board,
+    onlineBoard,
+    tickRate,
+    tickMs,
+    crackGrowthMs,
+    minerals,
+    pickaxes,
+} from './rules.js';
+export {
+    board,
+    onlineBoard,
+    tickRate,
+    tickMs,
+    crackGrowthMs,
+    minerals,
+    pickaxes,
+} from './rules.js';
 import { createMinePhysics } from './physics.js';
 import { decodeStateGraph, encodeStateGraph } from './state-codec.js';
 import { createExpedition, goldSuppliesLocal } from './expedition.js';
@@ -5,17 +23,12 @@ import {
     oreRng,
     oreSlots,
     oreTier,
-    onlineSize,
     onlineStarter,
     sectorSlots,
     worldCenter,
     worldSector,
 } from './spawn.js';
 
-export const board = worldSector;
-export const onlineBoard = onlineSize;
-export const tickRate = 30;
-export const tickMs = 1000 / tickRate;
 export const clockToleranceMs = 1e-6;
 // Game-feel round (v1.2.0): movement is mining, dash is the finisher.
 // The auto-swing primes a rock with a crack; dashing (or pushing) into a
@@ -48,44 +61,6 @@ const chipSpanLimit = 52;
 const debrisLifetimeMs = 1200;
 const dropLifetimeMs = 60000;
 const minRockCutArea = 160;
-export const crackGrowthMs = 100;
-// Shell colours carry the ore tint on the rock body itself, so the tier
-// reads at a glance instead of every rock looking grey.
-const oreTypes = [
-    ['stone', '돌', '#a8aaa2', '#e8e9dc', '#545954', '#97988d'],
-    ['copper', '구리', '#ce8742', '#ffcf76', '#784535', '#b07a4e'],
-    ['iron', '철', '#8ca3bc', '#d2e5f5', '#455b72', '#6f87a3'],
-    ['gold', '금', '#eab644', '#fff2a5', '#845e30', '#c19a4b'],
-    ['diamond', '다이아', '#46cbb7', '#c5fff4', '#2b766c', '#4fae9d'],
-];
-export const minerals = Object.fromEntries(
-    oreTypes.map(([id, name, color, light, dark, shell], tier) => [
-        id,
-        { name, color, light, dark, shell, tier },
-    ]),
-);
-// Every grade is felt, not just a new colour: swings quicken, the dash
-// recharges sooner, and a rammed rock rolls farther into its neighbours.
-const pickaxeStats = [
-    { swingMs: 380, dashCooldownMs: 850, ramRollMs: 450 },
-    { swingMs: 356, dashCooldownMs: 800, ramRollMs: 475 },
-    { swingMs: 332, dashCooldownMs: 750, ramRollMs: 500 },
-    { swingMs: 308, dashCooldownMs: 700, ramRollMs: 525 },
-    { swingMs: 284, dashCooldownMs: 650, ramRollMs: 550 },
-    { swingMs: 260, dashCooldownMs: 600, ramRollMs: 575 },
-];
-export const pickaxes = [
-    { name: '나무 곡괭이', color: '#b9875f', ...pickaxeStats[0] },
-    ...oreTypes.map(([id, name, color], tier) => ({
-        name: name + ' 곡괭이',
-        color,
-        ore: id,
-        ...pickaxeStats[tier + 1],
-        recipe: Object.fromEntries(
-            oreTypes.slice(0, tier + 1).map(([ore], index) => [ore, index === tier ? 50 : 15]),
-        ),
-    })),
-];
 const contours = ['round', 'copper', 'iron', 'spire', 'ridge'];
 // Lode/guardian veins rest 25 s so a cluster is an event, not a faucet;
 // plain rocks return in 15 s so a shared channel does not starve.
@@ -523,7 +498,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             target: null,
             breaking: null,
             swing: null,
-            bag: Object.fromEntries(oreTypes.map(([key]) => [key, 0])),
+            bag: Object.fromEntries(keys.map((key) => [key, 0])),
             stats: {
                 cuts: 0,
                 pickups: 0,
@@ -2611,6 +2586,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
     const inputs = new Map();
     return {
         state,
+        snapshot: () => snapshot(soloId),
         step(input) {
             inputs.set(soloId, input);
             tick(inputs);

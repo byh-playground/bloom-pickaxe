@@ -9,10 +9,16 @@
 
 ## 구성
 
-- 클라이언트: GitHub Pages (`https://byh-playground.github.io/bloom-pickaxe/`). `scripts/build-pages.mjs`가 GameKit 해시·버전·Worker 주소 정합성을 검증하고 `_site/`를 만든다.
+- 클라이언트: GitHub Pages (`https://byh-playground.github.io/bloom-pickaxe/`). `scripts/build-pages.mjs`가 GameKit 해시·버전·Worker 주소 정합성을 검증하고 `_site/`를 만든다. GameKit `buildPwaSimulationAssets`가 자체 완결형 시뮬레이션 런타임과 고정 SDK 호스트를 콘텐츠 해시 URL로 발행하고, `buildPwaRelease`가 해당 릴리스 자산만 연결한다.
 - 서버: Cloudflare Worker `bloom-pickaxe` (`https://bloom-pickaxe.byh-playground.workers.dev`). Durable Object `PickaxeRoom`이 채널별 인풋 릴레이를 돌리고(월드 시뮬레이션 없음), 디렉터리 DO가 채널 배정을 직렬화한다. `GET /health`, `GET /multiplayer`(WebSocket)를 제공한다.
 - 인증: `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`은 byh-playground 조직 Actions secrets에 한 번만 등록한다. 게임 레포로 복제하지 않는다. 조직 secrets 접근 정책에 이 레포가 포함돼 있어야 한다.
 - 전제: GitHub Pages 소스(Settings > Pages > Build and deployment > Source)가 GitHub Actions로 설정돼 있어야 한다. 브랜치 배포 방식이면 pages job이 단계 없이 실패한다 (2026-12-13 실제 사례).
+
+## 브라우저 시뮬레이션
+
+- 온라인의 소켓·입력·예측·롤백·상태 기부와 오프라인 연습의 월드 틱은 같은 GameKit 호스트 팩토리에서 실행한다. 격리 페이지에서는 SAB, 격리되지 않은 페이지에서는 Transferable, 브라우저가 Worker를 실행하지 못하면 같은 런타임을 inline으로 실행한다. 권위 런타임이 이미 시작된 후 실패하면 다른 런타임을 몰래 열지 않는다.
+- 메인 스레드는 입력 장치·카메라·보간·Canvas·HUD·사운드·저장만 소유한다. 표시 프레임은 주변 오브젝트로 제한하며, 돌 윤곽 변화와 일회성 연출 마크는 별도 이벤트로 전달한다. 월드 체크포인트와 롤백 그래프는 화면으로 복사하지 않는다.
+- 온라인 서버는 기존 입력 릴레이만 수행하며 `pickaxe-mine-3`와 3바이트 입력을 유지한다. 제품 버전이 다른 브라우저와 같은 방에 참가하지 않는 운영 규칙은 동일하다.
 
 ## 배포 순서
 

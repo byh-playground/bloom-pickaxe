@@ -1,4 +1,4 @@
-import { board, minerals, pickaxes, crackGrowthMs } from '../world/world.js';
+import { board, minerals, pickaxes, crackGrowthMs } from '../world/rules.js';
 import {
     copperRavineCenter,
     ironRidgeCenter,

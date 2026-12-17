@@ -1,9 +1,9 @@
 {
-    "distCommit": "7d0f311dafe0719fdb24e17a4cff9c0767cf1457",
+    "distCommit": "2e01f216b3bfac6ccd545fba0064d79e7280635e",
     "modules": {
         "deterministic": {
             "file": "deterministic.js",
-            "sha256": "4630d6a726f912a5445fb501974aa5333e2c172ca4ba6aa629ee5e663a1b0017"
+            "sha256": "fa267aa2732e6cad497d642e4fbe651441aca281c288df02ef517b7bae264e5b"
         },
         "emotes": {
             "file": "emotes.js",
@@ -11,7 +11,7 @@
         },
         "game-server": {
             "file": "game-server.js",
-            "sha256": "48023c392e7b95fa61b326959e4557493163fdccdcf006041dc8688e9c3d6770"
+            "sha256": "77c19acf13aa7761c8530375fde8acaf398726d3f3ccd5bd205ab4980de597a5"
         },
         "game-server-cloudflare": {
             "file": "game-server-cloudflare.js",
@@ -23,7 +23,7 @@
         },
         "multiplayer": {
             "file": "multiplayer.js",
-            "sha256": "b5d494a686bb70ff00be1f5500e2945e3564a290417f6c4cabe2e867a9f895f6"
+            "sha256": "d1cc3f20879b92f8013ced2027cdfc5af7d48daa80d8e96b86fc8035331a659f"
         },
         "pwa": {
             "file": "pwa.js",
@@ -37,18 +37,26 @@
             "file": "simloop.js",
             "sha256": "23cfcb095301015c6237a753bedebb24fbba159dcda258b11ec3f0b88258e285"
         },
+        "simulation-host": {
+            "file": "simulation-host.js",
+            "sha256": "a8cfd1a14676dc494356338ba107eda504b0d1464176bd122f8c27d576a70bf1"
+        },
+        "simulation-host-worker": {
+            "file": "simulation-host-worker.js",
+            "sha256": "3c02962c933f83d21c74cb93a35757b6e3c1b9f2da65604569458e2ce60668d3"
+        },
         "transport": {
             "file": "transport.js",
             "sha256": "f9a50846ff8d4f2010ac6d5151632fd9a7676f8a2b6961e997815a6179e3f074"
         }
     },
     "repository": "byh-playground/bloom-gamekit",
-    "sourceCommit": "62ba8f50db6b6994d4cf8553ae2ce3cc34dd71e9",
+    "sourceCommit": "92f8d7907baf11fd66f280fa56eb73f1ec9c5617",
     "tools": {
         "pwa-build": {
             "file": "pwa-build.mjs",
-            "sha256": "36422356cf48f7378eea98c52aacc373fd3618ee5a747bd103c7d7ebb0c84188"
+            "sha256": "987073c67cc6637f69e49205ddc721ea2d9fed66efb22b7166d957bc0caf5339"
         }
     },
-    "version": "v0.67.67"
+    "version": "v0.69.3"
 }
