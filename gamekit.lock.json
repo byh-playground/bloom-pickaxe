@@ -1,9 +1,9 @@
 {
-    "distCommit": "b206fe96007aac3504301dc5e8d682f89a52bba0",
+    "distCommit": "2e01f216b3bfac6ccd545fba0064d79e7280635e",
     "modules": {
         "deterministic": {
             "file": "deterministic.js",
-            "sha256": "5aab3f06475c81a3e97cb76c59da199e0f25a6bb074786e41df42f8fe439f924"
+            "sha256": "fa267aa2732e6cad497d642e4fbe651441aca281c288df02ef517b7bae264e5b"
         },
         "emotes": {
             "file": "emotes.js",
@@ -23,7 +23,7 @@
         },
         "multiplayer": {
             "file": "multiplayer.js",
-            "sha256": "071c53b04fa4c5e56f7692492d1f763b9f72633f3cba179747a3a967adc5af74"
+            "sha256": "d1cc3f20879b92f8013ced2027cdfc5af7d48daa80d8e96b86fc8035331a659f"
         },
         "pwa": {
             "file": "pwa.js",
@@ -39,7 +39,7 @@
         },
         "simulation-host": {
             "file": "simulation-host.js",
-            "sha256": "577f4bebebd85d0c9800f15c36c376bf2736f4fb6f150483d92aabceda43d9c7"
+            "sha256": "a8cfd1a14676dc494356338ba107eda504b0d1464176bd122f8c27d576a70bf1"
         },
         "simulation-host-worker": {
             "file": "simulation-host-worker.js",
@@ -51,12 +51,12 @@
         }
     },
     "repository": "byh-playground/bloom-gamekit",
-    "sourceCommit": "fd5bdeb047596137b1ab7bbdb28c989692d8dae7",
+    "sourceCommit": "92f8d7907baf11fd66f280fa56eb73f1ec9c5617",
     "tools": {
         "pwa-build": {
             "file": "pwa-build.mjs",
-            "sha256": "a3752317f6059c80502e069709e30bfef8a77b6954d6c44eb483cc931fa2975d"
+            "sha256": "987073c67cc6637f69e49205ddc721ea2d9fed66efb22b7166d957bc0caf5339"
         }
     },
-    "version": "v0.69.2"
+    "version": "v0.69.3"
 }
