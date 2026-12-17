@@ -15,7 +15,7 @@ import { MINE_HASH_INTERVAL_TICKS, MINE_NETWORK_SETTINGS } from './network-setti
 //
 // Membership events are applied at their stamped tick before that tick's
 // commands, in the order the relay broadcast them. They stay in the map
-// until the tick confirms so a rollback replay re-applies them, and
+// until the retained rollback base passes their tick so a replay can re-apply them, and
 // scheduling one invalidates the predicted suffix from its tick. A join
 // creates the participant, a leave removes it, and offline/online keep
 // the participant but clear its held input so a dropped player stops
@@ -23,12 +23,11 @@ import { MINE_HASH_INTERVAL_TICKS, MINE_NETWORK_SETTINGS } from './network-setti
 //
 // Snapshot history uses GameKit's graph adapter (v0.67.66, graph budget
 // split in v0.67.67): saveGraph
-// hands the SDK a partial snapshot (world.captureSnapshot) — the encoded
-// dynamic part (active chunks + participants + pending events) plus
-// cold chunk arrays shared by reference under copy-on-write — and the
-// SDK owns the tick-keyed ring (windowTicks + 1 entries). A grown
-// channel's explored chunks therefore cost one shared copy across the
-// whole ring instead of a full world encode per predicted tick.
+// hands the SDK a partial snapshot (world.captureSnapshot): the encoded dynamic part
+// (active chunks + participants + pending events) and cold chunk arrays
+// shared by reference under copy-on-write. The SDK manages the retained
+// confirmed checkpoint and sparse speculative checkpoints. A grown
+// channel's explored chunks therefore share storage across snapshots.
 // estimateGraphBytes prices a graph from the O(1) counts captured with
 // it (never a JSON encoding, which would resurrect the cost the graph
 // form exists to avoid), and exportConfirmed rebuilds the full
@@ -245,7 +244,6 @@ export function createMineReplica({ playerId, onHash = () => {}, onCorrection = 
                         onCorrection(event);
                 },
                 onConfirmed({ tick }) {
-                    events.delete(tick);
                     const boundary = tick + 1;
                     // Report after advanceFrame returns: onHash consumers
                     // must not run inside the busy replica callback.
@@ -274,6 +272,8 @@ export function createMineReplica({ playerId, onHash = () => {}, onCorrection = 
                 recovering: !primedOnce && !canPrime(),
             });
             if (!primedOnce && canPrime() && rollback.primed) primedOnce = true;
+            for (const tick of events.keys())
+                if (tick < rollback.rollbackBaseTick) events.delete(tick);
             while (pendingHashes.length) onHash(pendingHashes.shift());
             return count;
         },
@@ -297,10 +297,8 @@ export function createMineReplica({ playerId, onHash = () => {}, onCorrection = 
             if (!world || !rollback || rollback.failed) return null;
             try {
                 // Confirmed graph only, encoded by exportConfirmed. The
-                // SDK throws when the boundary graph is no longer
-                // retained (confirmed-only catch-up that primed past it
-                // without predicting it); then this replica simply
-                // cannot donate right now.
+                // SDK may return an older confirmed checkpoint than the
+                // live boundary. The relay replays its journal from tick.
                 const { tick, bytes } = rollback.saveConfirmed();
                 const { snapshot, held } = JSON.parse(new TextDecoder().decode(bytes));
                 return { tick, snapshot, held };

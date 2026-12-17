@@ -18,7 +18,7 @@ await buildPwa({
     backgroundColor: '#233f30',
     startUrl: './',
     scope: './',
-    crossOriginIsolation: false,
+    crossOriginIsolation: true,
     siteUrl: 'https://byh-playground.github.io/bloom-pickaxe/',
     html: 'index.html',
     out: '.',

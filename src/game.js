@@ -1,4 +1,4 @@
-import { createMineWorld, minerals, tickMs, pickaxes } from './world/world.js';
+import { minerals, tickMs, pickaxes } from './world/rules.js';
 import {
     copperRavineCenter,
     ironRidgeCenter,
@@ -8,7 +8,10 @@ import {
 import { createMineView } from './render/view.js';
 import { createStick } from './ui/stick.js';
 import { createPresentationGate } from './ui/event-gate.js';
-import { createOnlineClient, createPlayback } from './online/client.js';
+import { createSimulationHost, runtimeModuleUrl, workerUrl } from './online/worker-urls.js';
+import { MINE_FRAME_BYTES } from './online/view-frame.js';
+import { MineViewReader } from './render/view-reader.js';
+import { readResume, writeResume } from './ui/resume-storage.js';
 import { DEFAULT_EMOTES } from './vendor/gamekit/emotes.js';
 
 // One play session (online or offline practice) bound to the HUD in
@@ -16,11 +19,8 @@ import { DEFAULT_EMOTES } from './vendor/gamekit/emotes.js';
 // module owns input, the render loop, HUD refresh, and session teardown so
 // returning to the menu never leaks listeners or sockets.
 //
-// Offline runs the identical world (createMineWorld with online:false) at
-// the fixed 30 TPS tick; online runs the same deterministic world as a
-// replica of the channel, predicting ahead of the relay's sealed batches
-// with rollback, and renders the predicted head through 1-tick
-// interpolation.
+// GameKit hosts the same world runtime in both modes. This window reads
+// only presentation frames and keeps input, camera, HUD, and audio here.
 export function createGameSession({
     mode,
     seed,
@@ -83,16 +83,19 @@ export function createGameSession({
 
     let destroyed = false;
     let raf = 0;
-    let world = null;
-    let offlinePlayback = null;
-    let online = null;
-    let lastFrame;
+    let host = null;
+    let closeWithLeave = true;
+    let connection = { phase: onlineMode ? 'connecting' : 'offline', playerId: 'solo' };
+    const frames = new MineViewReader({ online: onlineMode, metrics });
+    const pendingCommands = [];
+    function send(command) {
+        if (host) return host.send(command);
+        pendingCommands.push(command);
+    }
+
     let lastHudFrame = -Infinity;
     let renderedLevel = -1;
-    let carry = 0;
-    let queuedDash = false;
     let sentMovement = '';
-    let sentAt = -Infinity;
     let lastDashAt = -Infinity;
     let lastMapAt = -Infinity;
     let rankKey = '';
@@ -134,6 +137,7 @@ export function createGameSession({
     onlinePanel.hidden = false;
     onlinePanel.dataset.phase = onlineMode ? 'connecting' : 'offline';
     updateText(connectionStatus, onlineMode ? '접속 중' : `혼자 연습 · 시드 ${seed}`);
+    resetButton.disabled = false;
     resetButton.title = onlineMode ? '다시 연결' : '처음부터 다시';
     resetButton.setAttribute('aria-label', onlineMode ? '다시 연결' : '처음 상태로 되돌리기');
 
@@ -176,7 +180,7 @@ export function createGameSession({
     const moveStick = createStick(get('move-stick'), () => sound.unlock(), {
         signal,
         onVector() {
-            if (online) sendInput(performance.now());
+            sendInput();
         },
     });
 
@@ -185,14 +189,13 @@ export function createGameSession({
     }
 
     function localPlayerId() {
-        return onlineMode ? online?.info().playerId || 'me' : 'solo';
+        return connection.playerId || 'me';
     }
 
     function sendEmote(id) {
         sound.unlock();
         emoteBubbles.set(localPlayerId(), { id, shownAt: performance.now() });
-        online?.showEmote(localPlayerId(), id);
-        online?.sendEmote(id);
+        if (onlineMode) send({ type: 'emote', id });
         sound.playEmote();
     }
 
@@ -201,21 +204,13 @@ export function createGameSession({
         if (now - lastDashAt < 90) return;
         lastDashAt = now;
         sound.unlock();
-        if (online) {
-            if (online.info().phase !== 'online') return;
-            queuedDash = true;
-            sendInput(now);
-        } else {
-            world?.dash();
-        }
+        if (!onlineMode || connection.phase === 'online') send({ type: 'dash' });
     }
 
     function resetInputs() {
-        queuedDash = false;
         held.clear();
         moveStick.reset();
-        world?.cancelDash();
-        if (online && online.info().phase === 'online') online.send({ x: 0, y: 0, dash: false });
+        send({ type: 'release' });
         sentMovement = '';
     }
 
@@ -232,6 +227,7 @@ export function createGameSession({
     }
 
     function updateConnection(info) {
+        connection = info;
         const { phase } = info;
         onlinePanel.hidden = false;
         onlinePanel.dataset.phase = phase;
@@ -510,8 +506,8 @@ export function createGameSession({
         updateText(
             status,
             prompt ||
-                (online && online.info().phase !== 'online'
-                    ? connectionText(online.info()) + '…'
+                (onlineMode && connection.phase !== 'online'
+                    ? connectionText(connection) + '…'
                     : state.message) ||
                 (state.level > 0
                     ? ''
@@ -521,9 +517,9 @@ export function createGameSession({
         );
         const { center, expedition } = state;
         const compactFight = Boolean(expedition?.boss) && !expedition.completed;
-        if (online) {
-            if (online.info().phase !== 'online') return;
-            const { channel } = online.info();
+        if (onlineMode) {
+            if (connection.phase !== 'online') return;
+            const { channel } = connection;
             updateText(connectionStatus, channel ? '채널 ' + channel : '온라인');
             if (compactFight) mineRank.hidden = true;
             else showRank(state);
@@ -586,25 +582,13 @@ export function createGameSession({
         );
     }
 
-    function sendInput(now) {
-        if (!online) return;
-        const { x, y } = getAxes();
-        const movement = x.toFixed(3) + ':' + y.toFixed(3);
-        if (!queuedDash && movement === sentMovement && now - sentAt < 100) return;
-        if (!online.send({ x, y, dash: queuedDash })) return;
+    function sendInput() {
+        if (destroyed) return;
+        const axes = getAxes();
+        const movement = axes.x.toFixed(3) + ':' + axes.y.toFixed(3);
+        if (movement === sentMovement) return;
         sentMovement = movement;
-        sentAt = now;
-        queuedDash = false;
-    }
-
-    function startOffline() {
-        world = createMineWorld(seed, { online: false });
-        world.state.player.id = 'solo';
-        world.state.player.name = guest.nickname;
-        offlinePlayback = createPlayback(tickMs);
-        offlinePlayback.push(world.state);
-        refresh(world.state);
-        view.draw(world.state, performance.now());
+        send({ type: 'axes', axes });
     }
 
     function frame(now) {
@@ -612,27 +596,12 @@ export function createGameSession({
         raf = requestAnimationFrame(frame);
         metrics?.frame(now);
         const sampleStart = metrics ? performance.now() : 0;
-        let state;
-        if (online) {
-            sendInput(now);
-            state = online.sample(now);
-        } else if (world) {
-            if (lastFrame !== undefined) carry += Math.min(80, now - lastFrame);
-            lastFrame = now;
-            const axes = getAxes();
-            while (carry >= tickMs) {
-                world.step(axes);
-                world.state.player.id = 'solo';
-                world.state.player.name = guest.nickname;
-                offlinePlayback.push(world.state);
-                carry -= tickMs;
-            }
-            state = offlinePlayback.sample(now);
-            if (state) {
-                for (const [player, bubble] of emoteBubbles)
-                    if (now - bubble.shownAt > 1900) emoteBubbles.delete(player);
-                state = { ...state, emoteBubbles };
-            }
+        host?.readFrame((buffer) => frames.read(buffer, now));
+        let state = frames.sample(now);
+        if (state) {
+            for (const [player, bubble] of emoteBubbles)
+                if (now - bubble.shownAt > 1900) emoteBubbles.delete(player);
+            state = { ...state, emoteBubbles };
         }
         if (metrics) metrics.record('sampleMs', performance.now() - sampleStart);
         if (state) {
@@ -640,7 +609,7 @@ export function createGameSession({
             view.draw(state, now);
             if (metrics) metrics.record('drawMs', performance.now() - drawStart);
             metrics?.record('renderScale', view.renderScale());
-            sound.playMarks(state, { nearRadius: online ? 380 : Infinity });
+            sound.playMarks(state, { nearRadius: onlineMode ? 380 : Infinity });
             if (now - lastHudFrame >= tickMs) {
                 lastHudFrame = now;
                 const hudStart = metrics ? performance.now() : 0;
@@ -682,18 +651,17 @@ export function createGameSession({
         () => {
             sound.unlock();
             resetInputs();
-            if (online) {
-                online.connect();
+            if (onlineMode) {
+                send({ type: 'reset' });
                 canvas.focus({ preventScroll: true });
                 return;
             }
-            world?.dispose();
             renderedLevel = -1;
             progressKey = '';
             expeditionKind = null;
             toastGate.reset();
             sound.resetHeard();
-            startOffline();
+            send({ type: 'reset' });
             canvas.focus({ preventScroll: true });
         },
         { signal },
@@ -716,7 +684,7 @@ export function createGameSession({
                 event.preventDefault();
                 if (event.repeat || held.has(event.code)) return;
                 held.add(event.code);
-                if (online) sendInput(performance.now());
+                sendInput();
                 return;
             }
             if (
@@ -740,7 +708,7 @@ export function createGameSession({
     window.addEventListener(
         'keyup',
         (event) => {
-            if (held.delete(event.code) && online) sendInput(performance.now());
+            if (held.delete(event.code)) sendInput();
         },
         { signal },
     );
@@ -755,20 +723,49 @@ export function createGameSession({
     );
     touchScreen.addEventListener('change', resetInputs, { signal });
 
-    if (onlineMode) {
-        online = createOnlineClient({
-            url: socketUrl,
+    function reportLaunchError(message) {
+        if (destroyed) return;
+        resetButton.disabled = true;
+        updateText(connectionStatus, '실행 실패');
+        updateText(status, '채굴터를 실행하지 못했어요. 메뉴로 나갔다가 다시 시작해 주세요.');
+        console.error(message);
+    }
+
+    void createSimulationHost({
+        runtimeModuleUrl,
+        workerUrl,
+        frameBytes: MINE_FRAME_BYTES,
+        init: {
+            mode,
+            seed,
             guest,
+            socketUrl,
             protocol,
             version,
-            metrics,
-            onChange: updateConnection,
-            onEmote: () => sound.playEmote(),
-        });
-        online.connect();
-    } else {
-        startOffline();
-    }
+            resume: onlineMode ? readResume() : null,
+        },
+        onEvent(event) {
+            if (destroyed || frames.accept(event)) return;
+            if (event.type === 'resume') writeResume(event.resume);
+            if (event.type === 'connection') updateConnection(event.info);
+            else if (event.type === 'emote') {
+                emoteBubbles.set(event.playerId, { id: event.id, shownAt: performance.now() });
+                sound.playEmote();
+            } else if (event.type === 'error') reportLaunchError(event.message);
+        },
+        onError: reportLaunchError,
+    })
+        .then((simulation) => {
+            if (destroyed) {
+                simulation.send({ type: 'leave', leave: closeWithLeave });
+                return simulation.close();
+            }
+            host = simulation;
+            arena.dataset.simulationMode = simulation.mode;
+            for (const command of pendingCommands.splice(0)) simulation.send(command);
+            sendInput();
+        })
+        .catch(reportLaunchError);
     raf = requestAnimationFrame(frame);
     canvas.focus({ preventScroll: true });
 
@@ -779,17 +776,16 @@ export function createGameSession({
             cancelAnimationFrame(raf);
             listeners.abort();
             moveStick.reset();
-            if (online) {
-                if (leave) online.leave();
-                else online.disconnect();
-            }
-            world?.dispose();
+            closeWithLeave = leave;
+            if (onlineMode && leave) writeResume(null);
+            host?.send({ type: 'leave', leave });
+            void host?.close();
             view.destroy?.();
             emoteBar.replaceChildren();
             arena.dataset.miningStep = 'strike';
         },
         info() {
-            return online ? online.info() : { phase: 'offline', channel: '', playerId: 'solo' };
+            return connection;
         },
     };
 }

@@ -13,7 +13,7 @@ import { mountMenuArt } from './ui/menu-art.js';
 import { createSound } from './ui/sound.js';
 import { createToasts } from './ui/toast.js';
 import { createRenderMetrics } from './render/metrics.js';
-import { pickaxes } from './world/world.js';
+import { pickaxes } from './world/rules.js';
 
 // Single-page shell: menu overlay + game canvas/HUD (index.html).
 // Entry rules:
