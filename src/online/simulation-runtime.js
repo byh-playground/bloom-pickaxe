@@ -28,6 +28,8 @@ export function createSimulationRuntime(io, options) {
     let dashPending = false;
     let last = performance.now();
     let carry = 0;
+    let lastInputPulse = -Infinity;
+    const pulseMs = 1000 / MINE_RESPONSE_HZ;
 
     function practiceView() {
         const view = world.snapshot();
@@ -38,6 +40,7 @@ export function createSimulationRuntime(io, options) {
     function reset() {
         held = { x: 0, y: 0 };
         dashPending = false;
+        lastInputPulse = -Infinity;
         if (online) {
             connection.connect();
             return;
@@ -50,8 +53,7 @@ export function createSimulationRuntime(io, options) {
         practiceView();
     }
 
-    function pulse() {
-        const now = performance.now();
+    function pulse(now) {
         if (online) {
             if (connection.send({ ...held, dash: dashPending })) dashPending = false;
             writer.publish(connection.sample(now));
@@ -67,30 +69,50 @@ export function createSimulationRuntime(io, options) {
         practiceView();
     }
 
-    reset();
-    const timer = setInterval(() => {
+    function pump(now = performance.now()) {
+        if (failed) return;
         try {
-            pulse();
+            pulse(now);
         } catch (error) {
+            failed = true;
             clearInterval(timer);
             io.emit({ type: 'error', message: error.message });
         }
-    }, 1000 / MINE_RESPONSE_HZ);
+    }
+
+    // Wake on an input edge rather than waiting a second clock. Only
+    // GameKit can advance the predicted head, and repeated pointer events
+    // cannot run more input wakes per second than the normal relay cadence.
+    function pumpInput() {
+        if (connection?.info().phase !== 'online') return;
+        const now = performance.now();
+        if (now - lastInputPulse < pulseMs) return;
+        lastInputPulse = now;
+        pump(now);
+    }
+
+    let failed = false;
+    reset();
+    const timer = setInterval(pump, pulseMs);
 
     return {
         command(command) {
             switch (command.type) {
                 case 'axes':
                     held = command.axes;
+                    pumpInput();
                     break;
                 case 'dash':
-                    if (online && connection.info().phase === 'online') dashPending = true;
-                    else if (!online) world.dash();
+                    if (online && connection.info().phase === 'online') {
+                        dashPending = true;
+                        pumpInput();
+                    } else if (!online) world.dash();
                     break;
                 case 'release':
                     held = { x: 0, y: 0 };
                     dashPending = false;
                     world?.cancelDash();
+                    pumpInput();
                     break;
                 case 'emote':
                     connection?.sendEmote(command.id);
