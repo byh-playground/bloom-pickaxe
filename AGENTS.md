@@ -8,3 +8,4 @@
 - `npm ci`, `npm run check` 후 브라우저로 첫 진입과 영향받는 실제 장면(고정 seed)을 확인합니다. PR에 발표 버전과 검증 조건·미실행 범위를 기록합니다.
 - 작업을 마치면 작업 브랜치에 커밋하고 원격 PR 브랜치에 푸시합니다. 배포도 원격에 반영된 커밋으로 진행합니다.
 - 공개 클라이언트는 GitHub Pages, 온라인 서버는 Cloudflare Worker(`bloom-pickaxe`, `/health`와 `/multiplayer`)입니다. [배포 문서](docs/multiplayer-deployment.md)의 공통 CI/CD가 main에서 Worker 검증 후 Pages를 게시합니다. Cloudflare 인증은 byh-playground 조직 Actions secrets를 사용하며 게임별로 복제하지 않습니다.
+- PM-016에 따라 `npm run build:pages`의 GameKit 브라우저 빌드와 공통 로더, 최종 산출물 검증을 거친 결과만 게시합니다.

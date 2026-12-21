@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { build } from 'esbuild';
-import { buildPwaRelease, buildPwaSimulationAssets } from './vendor/gamekit/pwa-build.mjs';
+import { buildPwaSimulationAssets } from './vendor/gamekit/pwa-build.mjs';
 
 async function bundleAuthority() {
     const { outputFiles, metafile } = await build({
@@ -41,5 +40,4 @@ export async function packageMineWorker(out, lock) {
         host,
         worker,
     });
-    await buildPwaRelease({ html: resolve(out, 'index.html'), out, check: false });
 }

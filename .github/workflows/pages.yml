@@ -33,6 +33,18 @@ jobs:
                   package-manager-cache: false
             - run: npm ci
             - run: npm run check
+            - name: Install pinned GameKit browser build and loader
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+              with:
+                  repository: byh-playground/bloom-gamekit
+                  ref: v0.69.13
+                  path: .browser-kit
+                  sparse-checkout-cone-mode: false
+                  sparse-checkout: |
+                      /browser-build.mjs
+                      /browser-loader.js
+                  persist-credentials: false
+            - run: npm install --prefix .browser-kit --ignore-scripts --no-package-lock --no-save --no-audit --no-fund esbuild@0.28.2
             - id: game
               run: npm run build:pages
             - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

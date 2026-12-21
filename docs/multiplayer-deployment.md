@@ -24,7 +24,7 @@
 
 `.github/workflows/pages.yml`이 BLOOM 공통 워크플로를 연결한다.
 
-1. PR: 자격증명 없이 `npm run check`, Pages 빌드, Worker 번들 dry-run만 검사한다. 배포하지 않는다.
+1. PR에서 자격증명 없이 `npm run check`와 Worker 번들 dry-run을 검사한다. Pages는 Worker 자산 생성 → GameKit 브라우저 빌드 → PWA 버전 설정 → 배포 파일 검증을 순서대로 실행한다. 배포하지 않는다.
 2. main 머지: 서버 경로가 바뀌었으면 Worker를 먼저 배포(또는 재사용)한다.
 3. 공개 `/health`의 프로토콜·버전·커밋과 실제 WebSocket 입장/퇴장/버전 거부(`npm run smoke:relay`)를 확인한다.
 4. 통과한 경우에만 Pages를 게시한다. 실패하면 Pages를 중단한다. Worker 자동 롤백은 없으므로, 호환 수정 커밋을 main에 다시 반영해 복구한다.
