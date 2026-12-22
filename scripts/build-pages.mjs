@@ -3,6 +3,7 @@ import { appendFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync 
 import { createHash } from 'node:crypto';
 import { VERSION, GAMEKIT_VERSION } from '../src/version.js';
 import { MINE_COMPATIBILITY } from '../src/online/network-settings.js';
+import { buildPwaRelease } from './vendor/gamekit/pwa-build.mjs';
 import { packageMineWorker } from './build-mine-worker.mjs';
 
 if (MINE_COMPATIBILITY.version !== VERSION)
@@ -49,6 +50,14 @@ mkdirSync('_site', { recursive: true });
 const publishFiles = ['index.html', 'src', 'pwa', 'manifest.webmanifest', 'sw.js'];
 for (const file of publishFiles) cpSync(file, '_site/' + file, { recursive: true });
 await packageMineWorker('_site', lock);
+const browserKit = '.browser-kit/browser-build.mjs';
+execFileSync(process.execPath, [browserKit, 'stage', '_site', 'scripts/browser.json'], {
+    stdio: 'inherit',
+});
+await buildPwaRelease({ html: '_site/index.html', out: '_site', check: false });
+execFileSync(process.execPath, [browserKit, 'verify', '_site', 'scripts/browser.json'], {
+    stdio: 'inherit',
+});
 writeFileSync('_site/.nojekyll', '');
 writeFileSync(
     '_site/bloom-game.json',
