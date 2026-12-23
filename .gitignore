@@ -2,3 +2,5 @@ _site/
 node_modules/
 .wrangler/
 .browser-kit/
+# Regenerable progression captures (scripts/quality-captures.mjs)
+docs/quality/captures-*/*.png
