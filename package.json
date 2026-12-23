@@ -18,8 +18,9 @@
         "serve:multiplayer": "node server/local.js",
         "smoke:relay": "node scripts/smoke-relay.mjs",
         "test": "node --test test/*.test.js",
-        "quality:bots": "node scripts/quality-bots.mjs"
+        "quality:bots": "node scripts/quality-bots.mjs",
+        "quality:captures": "node scripts/quality-captures.mjs"
     },
     "type": "module",
-    "version": "1.5.0"
+    "version": "1.6.0"
 }

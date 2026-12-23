@@ -1,0 +1,32 @@
+[
+  {
+    "id": "p0-starter",
+    "progress": 0,
+    "label": "시작 채굴터",
+    "file": "p0-starter.png"
+  },
+  {
+    "id": "p25-copper",
+    "progress": 25,
+    "label": "구리 협곡",
+    "file": "p25-copper.png"
+  },
+  {
+    "id": "p50-iron",
+    "progress": 50,
+    "label": "철 능선",
+    "file": "p50-iron.png"
+  },
+  {
+    "id": "p75-gold",
+    "progress": 75,
+    "label": "황금 협곡",
+    "file": "p75-gold.png"
+  },
+  {
+    "id": "p100-return",
+    "progress": 100,
+    "label": "귀환 캠프",
+    "file": "p100-return.png"
+  }
+]

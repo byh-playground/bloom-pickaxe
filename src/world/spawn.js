@@ -69,6 +69,15 @@ const upperGoldLode = [
     { x: 293, y: 190, guaranteed: 3, yield: 11 },
     { x: 229, y: 285, guaranteed: 3, guardian: true, yield: 20 },
 ].map((slot) => ({ ...slot, region: 1, lode: 'gold', vein: 'dawn' }));
+// Return-path reward (expansion ladder): the rest camp the return passage
+// drops you at is ringed by a guaranteed diamond cluster, so coming back
+// with the gold pickaxe immediately re-reads the camp as a harvest field
+// instead of an empty finish line. Placement only; no new state.
+const returnCluster = [
+    { x: 228, y: 492, guaranteed: 4, yield: 11 },
+    { x: 318, y: 548, guaranteed: 4, yield: 11 },
+    { x: 168, y: 402, guaranteed: 4, yield: 11 },
+].map((slot) => ({ ...slot, region: 2, lode: 'return', vein: 'return' }));
 const bossLocal = [
     { x: -138, y: 30 },
     { x: -19, y: 154 },
@@ -174,7 +183,7 @@ export function sectorSlots(seed, sx, sy) {
               : goldSector
                 ? goldLode
                 : upperGold
-                  ? upperGoldLode
+                  ? [...upperGoldLode, ...returnCluster]
                   : bossSector
                     ? bossLocal
                     : null;

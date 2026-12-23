@@ -2673,6 +2673,33 @@ export function createMineView(canvas, touchControls) {
             );
             ctx.restore();
         }
+        // Expansion-ladder teaser: a locked lode/guardian rock advertises
+        // itself from across the screen with a tier-coloured light pillar
+        // and grade pips, so the next pickaxe grade is visible long before
+        // the player can mine it (previously only a nearby label).
+        if (state.level < color.tier && (ore.lode || ore.guardian)) {
+            const pulse = reducedMotion.matches ? 0.5 : 0.5 + 0.5 * Math.sin(time / 420);
+            const pillarH = ore.r * 2.6;
+            const grad = ctx.createLinearGradient(0, anchor.y - pillarH, 0, anchor.y);
+            grad.addColorStop(0, color.light + '00');
+            grad.addColorStop(1, color.light + '55');
+            ctx.save();
+            ctx.globalAlpha = 0.35 + pulse * 0.4;
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.moveTo(anchor.x - ore.r * 0.34, anchor.y);
+            ctx.lineTo(anchor.x - ore.r * 0.1, anchor.y - pillarH);
+            ctx.lineTo(anchor.x + ore.r * 0.1, anchor.y - pillarH);
+            ctx.lineTo(anchor.x + ore.r * 0.34, anchor.y);
+            ctx.closePath();
+            ctx.fill();
+            ctx.globalAlpha = 0.55 + pulse * 0.45;
+            for (let pip = 0; pip < color.tier; pip++) {
+                const px = anchor.x + (pip - (color.tier - 1) / 2) * 13;
+                ellipse(ctx, px, anchor.y - pillarH - 8, 4, 4, color.light, color.dark);
+            }
+            ctx.restore();
+        }
         const charging = ore.stage === 'warn' || ore.stage === 'charge';
         const visibleGuardian = ore.guardian && (charging || (nearby && !state.target));
         if (!selected && !ore.boss && !visibleGuardian) return;
