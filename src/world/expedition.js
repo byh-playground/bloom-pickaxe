@@ -11,6 +11,44 @@ export const upperGoldLocal = { x: 181, y: 177 };
 export const goldRouteThreshold = 25;
 export const restCampLocal = { x: 110, y: 518 };
 
+function selectGoal({
+    player,
+    level,
+    goldHeld,
+    neededSupply,
+    online,
+    center,
+    sector,
+    gold,
+    upperGold,
+    restCamp,
+    passages,
+}) {
+    if (level >= 5) {
+        return online && player.y > center.y - 1250
+            ? { ...passages[2], kind: 'passage' }
+            : { ...restCamp, label: '귀환 캠프 · 원정 완주', kind: 'lode' };
+    }
+    if (online && player.y < gold.y - sector.height * 2) return { ...passages[0], kind: 'passage' };
+    if (level >= 4) {
+        return !online || player.y > center.y - 1250
+            ? { ...center, label: '대광맥', kind: 'boss' }
+            : { ...passages[1], kind: 'passage' };
+    }
+    if (online && neededSupply) {
+        const { x, y, label } = neededSupply;
+        return {
+            x: center.x + x,
+            y: sector.height * expeditionGoldSector.y + y,
+            label,
+            kind: 'lode',
+        };
+    }
+    if (online && goldHeld >= goldRouteThreshold && goldHeld < goldRouteThreshold * 2)
+        return { ...upperGold, label: '새벽 금맥', kind: 'lode' };
+    return { ...gold, label: '황금 협곡', kind: 'lode' };
+}
+
 export function createExpedition(sector, center, online) {
     const point = (x, y, sy) =>
         online ? { x: center.x + x, y: sector.height * sy + y } : { x, y };
@@ -58,31 +96,19 @@ export function createExpedition(sector, center, online) {
         passages,
         objective(player, level, goldHeld = 0, neededSupply) {
             if (level < 3) return null;
-            let goal;
-            if (level >= 5) {
-                goal =
-                    online && player.y > center.y - 1250
-                        ? { ...passages[2], kind: 'passage' }
-                        : { ...restCamp, label: '귀환 캠프 · 원정 완주', kind: 'lode' };
-            } else if (online && player.y < gold.y - sector.height * 2) {
-                goal = { ...passages[0], kind: 'passage' };
-            } else if (level >= 4) {
-                goal =
-                    !online || player.y > center.y - 1250
-                        ? { ...center, label: '대광맥', kind: 'boss' }
-                        : { ...passages[1], kind: 'passage' };
-            } else if (online && neededSupply) {
-                const { x, y, label } = neededSupply;
-                goal = { ...point(x, y, expeditionGoldSector.y), label, kind: 'lode' };
-            } else if (
-                online &&
-                goldHeld >= goldRouteThreshold &&
-                goldHeld < goldRouteThreshold * 2
-            ) {
-                goal = { ...upperGold, label: '새벽 금맥', kind: 'lode' };
-            } else {
-                goal = { ...gold, label: '황금 협곡', kind: 'lode' };
-            }
+            const goal = selectGoal({
+                player,
+                level,
+                goldHeld,
+                neededSupply,
+                online,
+                center,
+                sector,
+                gold,
+                upperGold,
+                restCamp,
+                passages,
+            });
             return {
                 x: goal.x,
                 y: goal.y,
