@@ -15,6 +15,13 @@
       "reason": "진행도 캡처 정렬 테스트는 v1.6.0에서 자가 판정 5/5로 기록했으나(docs/quality/2026-12-23-expansion-captures.md), 독립 판정과 골든 통과 항목 쌍대 비교가 없다",
       "review_condition": "다음 비주얼 패스 또는 마일스톤에서 사용자/독립 판정으로 정렬을 재확인하고 골든 쌍대를 붙인다",
       "rule_id": "QLT-012"
+    },
+    {
+      "approved_at": "2026-12-23",
+      "expires_at": "2027-02-23",
+      "reason": "v1.4.0 시각 저점 연동의 완성 프레임 복사 경로로 렌더 렉이 있고 실기기 프레임 비용이 미측정이다. 원인과 수정 우선순위를 docs/perf-todo.md에 기록하고 사용자 판단으로 수정을 보류했다",
+      "review_condition": "곡갱이 작업을 재개하거나 다음 비주얼 패스에서 docs/perf-todo.md 우선순위 1~3부터 처리하고 실기기 ?perf=1로 전후를 비교한다",
+      "rule_id": "QLT-008"
     }
   ],
   "game": "bloom-pickaxe",
@@ -23,6 +30,7 @@
     "QLT-001",
     "QLT-002",
     "QLT-004",
+    "QLT-008",
     "QLT-011",
     "QLT-012"
   ],
