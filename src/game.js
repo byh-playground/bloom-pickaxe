@@ -66,14 +66,14 @@ export function createGameSession({
     const ingredients = Object.entries(minerals).map(([id, ore]) => {
         const item = document.createElement('li');
         const gem = document.createElement('i');
-        const title = document.createElement('span');
         const count = document.createElement('b');
         gem.className = 'chip';
         item.style.setProperty('--ore', ore.color);
         item.style.setProperty('--ore-light', ore.light);
         gem.setAttribute('aria-hidden', 'true');
-        title.textContent = ore.name;
-        item.append(gem, title, count);
+        item.title = ore.name;
+        item.setAttribute('aria-label', ore.name);
+        item.append(gem, count);
         ingredientList.append(item);
         return { id, item, count };
     });
@@ -136,7 +136,7 @@ export function createGameSession({
     updateText(status, onlineMode ? '공유 채굴터에 연결하는 중이에요.' : '채굴터 준비 중…');
     onlinePanel.hidden = false;
     onlinePanel.dataset.phase = onlineMode ? 'connecting' : 'offline';
-    updateText(connectionStatus, onlineMode ? '접속 중' : `혼자 연습 · 시드 ${seed}`);
+    updateText(connectionStatus, onlineMode ? '접속 중' : `◆ ${seed}`);
     resetButton.disabled = false;
     resetButton.title = onlineMode ? '다시 연결' : '처음부터 다시';
     resetButton.setAttribute('aria-label', onlineMode ? '다시 연결' : '처음 상태로 되돌리기');
@@ -399,13 +399,13 @@ export function createGameSession({
     }
 
     function objectiveText(state) {
-        if (state.expedition?.label) return `목표 · ${state.expedition.label}`;
-        if (state.level === 0) return '목표 · 연습 돌 무리에서 돌 모아 돌 곡괭이 만들기';
-        if (state.level === 1) return '목표 · 구리 광맥에서 구리 모으기';
-        if (state.level === 2) return '목표 · 철 능선에서 철 모으기';
-        if (state.level === 3) return '목표 · 황금 협곡에서 금 모으기';
-        if (state.level === 4) return '목표 · 대광맥 보스 도전';
-        return '목표 · 다이아 곡괭이 완성';
+        if (state.expedition?.label) return `◎ ${state.expedition.label}`;
+        if (state.level === 0) return '◎ 연습 돌 무리에서 돌 모아 돌 곡괭이 만들기';
+        if (state.level === 1) return '◎ 구리 광맥에서 구리 모으기';
+        if (state.level === 2) return '◎ 철 능선에서 철 모으기';
+        if (state.level === 3) return '◎ 황금 협곡에서 금 모으기';
+        if (state.level === 4) return '◎ 대광맥 보스 도전';
+        return '◎ 다이아 곡괭이 완성';
     }
 
     function reportProgress(state) {
@@ -441,7 +441,7 @@ export function createGameSession({
             renderedLevel = state.level;
             updateText(tool, current.name);
             tool.style.setProperty('--tool-color', current.color);
-            updateText(nextTool, next ? '다음 · ' + next.name : '다이아 곡괭이 완성');
+            updateText(nextTool, next ? '⛏→ ' + next.name : '다이아 곡괭이 완성');
             for (const { id, item } of ingredients)
                 item.hidden = next ? !(id in next.recipe) : false;
             if (

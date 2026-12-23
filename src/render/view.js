@@ -8,6 +8,9 @@ import {
     worldSector,
 } from '../world/spawn.js';
 import { DEFAULT_EMOTES } from '../vendor/gamekit/emotes.js';
+import { CameraFeel } from '../vendor/gamekit/camera-feel.js';
+import { JuiceActor } from '../vendor/gamekit/juice.js';
+import { createVisualFloor } from './visual-floor.js';
 import {
     expeditionGoldSector,
     goldLodeLocal,
@@ -19,15 +22,17 @@ import {
 const tilt = 0.8;
 const TAU = Math.PI * 2;
 const turf = { light: '#aac477', deep: '#88ab67', ink: '#425f46' };
-const impactShake = {
-    cut: 0.9,
-    split: 2.6,
-    slam: 2,
-    finisher: 3.4,
-    hurt: 3.2,
-    collapse: 2.6,
-    bossFall: 3,
-    goldBurst: 2,
+// CameraFeel trauma per impact mark; amplitude is trauma^2, so small cuts
+// barely move the screen and finishers carry the shake.
+const impactTrauma = {
+    cut: 0.16,
+    split: 0.42,
+    slam: 0.36,
+    finisher: 0.58,
+    hurt: 0.5,
+    collapse: 0.42,
+    bossFall: 0.55,
+    goldBurst: 0.34,
 };
 const finisherCameraHoldMs = 95;
 const finisherCameraReturnMs = 160;
@@ -1019,6 +1024,21 @@ export function createMineView(canvas, touchControls) {
     const faceMemory = new WeakMap();
     const rockAnimationClocks = new WeakMap();
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    // Visual floor (med post-processing, GPU particles, blob shadows) over
+    // the finished 2D frame; null when WebGL2 is unavailable, in which case
+    // the plain scene shows and camera feel still runs on its own.
+    const floor = createVisualFloor(canvas, { reducedMotion: reducedMotion.matches });
+    const feel = floor?.feel ?? new CameraFeel({ seed: 7, enabled: !reducedMotion.matches });
+    reducedMotion.addEventListener?.('change', () => feel.setEnabled(!reducedMotion.matches));
+    let feelOut = { shakeX: 0, shakeY: 0, rotation: 0, zoomScale: 1, trauma: 0 };
+    let lastFrameAt = null;
+    const seenMarks = new Map();
+    const playerJuice = new JuiceActor({ breathing: 0.015 });
+    const juicePose = { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1, phase: 0 };
+    const juiceOut = {};
+    let lastDashUntil = 0;
+    let lastHurtAt = -Infinity;
+    let chromatic = 0;
     let layout = null;
     let viewport = null;
     let viewportDirty = true;
@@ -1065,17 +1085,18 @@ export function createMineView(canvas, touchControls) {
         if (viewportDirty || viewport?.dpr !== dpr) measureViewport(dpr);
         const { w, h, turned, worldW, worldH, top, availableH, scale: baseScale } = viewport;
         const bounds = state.bounds ?? board;
+        // A single-sector world (offline practice) must fill the screen:
+        // scale up until the board covers both axes (capped at the online
+        // desktop zoom) and clamp the camera so no empty surround shows.
+        // The online world is far larger than the view, so it keeps the
+        // sector-fit scale and the ground tiles fill the screen instead.
+        const smallWorld = bounds.width <= board.width * 2 && bounds.height <= board.height * 2;
         let scale = state.bounds && w >= 900 && h >= 540 ? baseScale * 1.26 : baseScale;
-        if (!reducedMotion.matches) {
-            // Zoom punch on finishers and chained breaks.
-            let punch = 0;
-            for (const mark of state.marks ?? []) {
-                if (mark.kind !== 'finisher' && !(mark.kind === 'split' && mark.chained)) continue;
-                const age = state.time - mark.at;
-                if (age >= 0 && age < 220) punch = Math.max(punch, 1 - age / 220);
-            }
-            scale *= 1 + 0.04 * punch;
+        if (smallWorld) {
+            const fillScale = Math.max(w / worldW, h / worldH);
+            scale = Math.min(Math.max(scale, fillScale), 1.7);
         }
+        scale *= feelOut.zoomScale;
         const { player } = state;
         const origin = player.impact?.origin;
         const recoilAge = state.time - (player.impact?.at ?? -Infinity);
@@ -1090,15 +1111,20 @@ export function createMineView(canvas, touchControls) {
         const y = lag ? player.y + (origin.y - player.y) * lag : player.y;
         const cameraX = turned ? y * tilt : x;
         const cameraY = turned ? bounds.width - x : y * tilt;
-        layout = {
-            ...viewport,
-            scale,
-            bounds,
-            ox: state.bounds ? w / 2 - cameraX * scale : (w - worldW * scale) / 2,
-            oy: state.bounds
-                ? top + availableH / 2 - cameraY * scale
-                : top + (availableH - worldH * scale) / 2,
-        };
+        let ox = state.bounds ? w / 2 - cameraX * scale : (w - worldW * scale) / 2;
+        let oy = state.bounds
+            ? top + availableH / 2 - cameraY * scale
+            : top + (availableH - worldH * scale) / 2;
+        if (smallWorld) {
+            const boardW = worldW * scale;
+            const boardH = worldH * scale;
+            ox = boardW >= w ? Math.max(w - boardW, Math.min(0, ox)) : (w - boardW) / 2;
+            oy =
+                boardH >= h
+                    ? Math.max(h - boardH, Math.min(0, oy))
+                    : top + (availableH - boardH) / 2;
+        }
+        layout = { ...viewport, scale, bounds, ox, oy };
     }
 
     function updateQuality(now) {
@@ -1138,29 +1164,62 @@ export function createMineView(canvas, touchControls) {
         const amount = Math.cos(t * Math.PI * 1.85) * (1 - t) ** 2 * (impact.strength ?? 1);
         return { x: axis.x * amount * amplitude, y: axis.y * amount * amplitude };
     }
-    function shakeCamera(state) {
-        if (reducedMotion.matches) return;
-        let x = 0,
-            y = 0;
-        for (const mark of state.marks) {
-            const age = state.time - mark.at;
-            if (
-                age < 0 ||
-                age >= 190 ||
-                Math.hypot(state.player.x - mark.x, state.player.y - mark.y) > 240
-            )
-                continue;
-            const power = impactShake[mark.kind];
-            if (!power) continue;
-            const direction = screenDirection(mark.direction);
-            const beat = Math.cos(age * 0.058) * (1 - age / 190) ** 2;
-            const comboBoost = mark.combo ? 1 + Math.min(mark.combo, 6) * 0.12 : 1;
-            const amplitude = Math.min(7, power * (mark.strength ?? 1) * comboBoost) * beat;
-            x += direction.x * amplitude;
-            y += direction.y * amplitude;
+    // Feed fresh impact marks into camera feel, GPU particles and the
+    // player juice actor exactly once. Marks are presentation events; the
+    // deterministic eventId (or a position key) dedupes replays.
+    function feedImpacts(state) {
+        for (const [key, at] of seenMarks) {
+            if (state.time - at > 4000) seenMarks.delete(key);
         }
-        layout.ox += Math.max(-7, Math.min(7, x));
-        layout.oy += Math.max(-7, Math.min(7, y));
+        for (const mark of state.marks ?? []) {
+            const trauma = impactTrauma[mark.kind];
+            if (!trauma) continue;
+            const age = state.time - mark.at;
+            if (age < 0 || age > 240) continue;
+            const key = mark.eventId ?? `${mark.kind}:${mark.at}:${mark.x}:${mark.y}`;
+            if (seenMarks.has(key)) continue;
+            seenMarks.set(key, mark.at);
+            const near = Math.hypot(state.player.x - mark.x, state.player.y - mark.y) <= 300;
+            if (!near) continue;
+            const comboBoost = mark.combo ? 1 + Math.min(mark.combo, 6) * 0.1 : 1;
+            feel.addTrauma(trauma * (mark.strength ?? 1) * comboBoost);
+            if (mark.kind === 'finisher') {
+                feel.punch(0.045);
+                playerJuice.triggerSquash(0.32);
+                chromatic = 1;
+            }
+            if (floor && !reducedMotion.matches) {
+                const p = project(mark);
+                const sx = p.x * layout.scale + layout.ox;
+                const sy = p.y * layout.scale + layout.oy;
+                if (mark.kind === 'cut' || mark.kind === 'slam') {
+                    floor.spawnParticles('hitSpark', sx, sy, { size: [1.8, 3] });
+                } else if (mark.kind === 'split' || mark.kind === 'collapse') {
+                    floor.spawnParticles('hitSpark', sx, sy, { size: [2.2, 3.6] });
+                    floor.spawnParticles('landingDust', sx, sy + 6, {
+                        size: [6, 11],
+                        sizeEnd: [14, 22],
+                    });
+                } else if (mark.kind === 'finisher' || mark.kind === 'bossFall') {
+                    floor.spawnParticles('explosion', sx, sy, { size: [2.4, 4.2] });
+                } else if (mark.kind === 'goldBurst') {
+                    floor.spawnParticles('hitSpark', sx, sy, {
+                        size: [2.4, 4],
+                        color: [2.8, 2.1, 0.7],
+                    });
+                }
+            }
+        }
+        const { player } = state;
+        if (player.dashUntil && player.dashUntil !== lastDashUntil) {
+            lastDashUntil = player.dashUntil;
+            playerJuice.triggerSquash(0.22);
+        }
+        if (player.hurtAt && player.hurtAt !== lastHurtAt) {
+            lastHurtAt = player.hurtAt;
+            playerJuice.triggerHit({ hitstopMs: 70, flashMs: 130, squash: 0.3 });
+            chromatic = Math.max(chromatic, 0.7);
+        }
     }
     function paintCracks(paths, map, progress, palette, active, armed = false, time = 0) {
         for (const path of paths) {
@@ -1827,6 +1886,9 @@ export function createMineView(canvas, touchControls) {
             ctx.save();
             ctx.filter = hitstopBlinkFilter;
         }
+        // Tier silhouette behind the body, so ore grade reads from outline
+        // alone before colour or crystals register.
+        o.silhouette?.({ P, c, R, rim, foot, pal });
         // 옆면(앞쪽만): 아래로 갈수록 어두워지는 지층선으로 두께감을 준다
         for (const e of edges) {
             if (e.nn.y <= 0.05) continue;
@@ -2245,7 +2307,7 @@ export function createMineView(canvas, touchControls) {
         if (rockBakes >= maxRockBakesPerFrame) return null;
         rockBakes++;
         const source = options();
-        const pad = ore.r * 1.24 + 13;
+        const pad = ore.r * 1.24 + 13 + (source.padBoost ?? 0);
         const width = Math.ceil(pad * 2 * density);
         const heightPx = Math.ceil((pad * 2 + FACE_Z + height) * density);
         const image = document.createElement('canvas');
@@ -2306,6 +2368,69 @@ export function createMineView(canvas, touchControls) {
         clock.pausedMs += pausedBetween(clock.time, time, ore.lastHit, ore.hitstopUntil);
         clock.time = time;
         return time - clock.pausedMs;
+    }
+
+    // Ore-tier silhouettes, drawn behind the boulder body: stone stays a
+    // plain mossy dome, copper grows base nodules, iron carries angular
+    // shoulder slabs, gold fans crystals behind the cap, and diamond raises
+    // a tall spire cluster. Guardians and the boss keep their own identity.
+    function tierSilhouette(tier, { P, c, R, pal }) {
+        if (tier <= 0) return;
+        const base = P(c, 0);
+        const top = P(c, FACE_Z + R * 0.3);
+        if (tier === 1) {
+            for (const side of [-1, 1]) {
+                const bx = base.x + side * R * 0.92;
+                const by = base.y - R * 0.1;
+                ellipse(ctx, bx, by, R * 0.3, R * 0.24, pal.shade, pal.line);
+                ellipse(ctx, bx - side * R * 0.08, by - R * 0.1, R * 0.16, R * 0.12, pal.lit);
+                crystalTuft(bx, by - R * 0.16, Math.max(0.7, R / 42), side * 0.3, 2, pal);
+            }
+            return;
+        }
+        if (tier === 2) {
+            for (const side of [-1, 1]) {
+                const sx = base.x + side * R * 0.86;
+                const sy = base.y - R * 0.52;
+                const slab = [
+                    { x: sx, y: sy + R * 0.5 },
+                    { x: sx + side * R * 0.46, y: sy + R * 0.22 },
+                    { x: sx + side * R * 0.4, y: sy - R * 0.44 },
+                    { x: sx - side * R * 0.04, y: sy - R * 0.62 },
+                ];
+                polygon(ctx, slab, pal.shade, pal.line);
+                polygon(
+                    ctx,
+                    [slab[3], slab[2], { x: sx + side * R * 0.1, y: sy - R * 0.05 }],
+                    pal.lit,
+                );
+            }
+            return;
+        }
+        const spires = tier >= 4 ? 5 : 3;
+        const height = R * (tier >= 4 ? 1.5 : 1.05);
+        if (tier >= 4) {
+            ctx.globalAlpha = 0.2;
+            ellipse(ctx, top.x, top.y - height * 0.42, R * 0.95, height * 0.55, pal.veinLight);
+            ctx.globalAlpha = 1;
+        }
+        for (let i = 0; i < spires; i++) {
+            const t = spires === 1 ? 0 : i / (spires - 1) - 0.5;
+            const bx = top.x + t * R * 1.15;
+            const by = top.y + Math.abs(t) * R * 0.34;
+            const h = height * (1 - Math.abs(t) * 0.52);
+            const w = R * (tier >= 4 ? 0.21 : 0.17);
+            const lean = t * R * 0.34;
+            const body = [
+                { x: bx - w, y: by },
+                { x: bx - w * 0.72, y: by - h * 0.62 },
+                { x: bx + lean, y: by - h },
+                { x: bx + w * 0.72, y: by - h * 0.62 },
+                { x: bx + w, y: by },
+            ];
+            polygon(ctx, body, pal.vein, pal.veinDark);
+            polygon(ctx, [body[0], body[1], body[2], { x: bx, y: by - h * 0.52 }], pal.veinLight);
+        }
     }
 
     function rock(ore, state) {
@@ -2387,6 +2512,9 @@ export function createMineView(canvas, touchControls) {
             k: rockCapScale,
             palette: pal,
             moss: color.tier <= 1,
+            silhouette:
+                ore.guardian || ore.boss ? undefined : (shape) => tierSilhouette(color.tier, shape),
+            padBoost: color.tier >= 4 ? R * 0.9 : color.tier >= 3 ? R * 0.55 : R * 0.2,
             outline: ore.guardian ? 3.2 : 2.45,
             blink,
             recoil: bodyRecoil,
@@ -4752,8 +4880,16 @@ export function createMineView(canvas, touchControls) {
     function draw(state, now = performance.now()) {
         rockBakes = 0;
         updateQuality(now);
+        const dtMs = lastFrameAt === null ? 16 : Math.max(0, Math.min(50, now - lastFrameAt));
+        lastFrameAt = now;
+        feelOut = floor ? floor.updateFeel(dtMs) : feel.update(dtMs, feelOut);
         measure(state);
-        shakeCamera(state);
+        feedImpacts(state);
+        // Display-only shake: composed onto the layout after measuring, so
+        // stick input and tap judgement never move with the screen.
+        layout.ox += feelOut.shakeX;
+        layout.oy += feelOut.shakeY;
+        chromatic = Math.max(0, chromatic - dtMs / 260);
         const { w, h, dpr, scale, ox, oy } = layout;
         const worldW = layout.turned ? layout.bounds.height * tilt : layout.bounds.width;
         const worldH = layout.turned ? layout.bounds.width : layout.bounds.height * tilt;
@@ -4769,9 +4905,11 @@ export function createMineView(canvas, touchControls) {
                 h * 0.52,
                 Math.max(w, h) * 0.72,
             );
-            ground.addColorStop(0, '#618c62');
-            ground.addColorStop(0.55, '#40684a');
-            ground.addColorStop(1, '#223d2e');
+            // Surround meadow in the same turf family as the board, so a
+            // viewport the board cannot cover reads as field, not void.
+            ground.addColorStop(0, '#9dbb72');
+            ground.addColorStop(0.55, '#7ea45e');
+            ground.addColorStop(1, '#55794c');
             ctx.fillStyle = ground;
             ctx.fillRect(0, 0, w, h);
         }
@@ -4819,7 +4957,16 @@ export function createMineView(canvas, touchControls) {
             if (kind === 'wall') wall(a);
             if (kind === 'shard') shard(a, state);
             if (kind === 'scenery') drawScenery(a, p);
-            if (kind === 'player')
+            if (kind === 'player') {
+                // Object-local juice: squash/breathing/flash on the miner
+                // only, anchored at the feet so the ground contact holds.
+                juicePose.phase = state.time / 1000;
+                playerJuice.update(dtMs, juicePose, juiceOut);
+                ctx.save();
+                ctx.translate(p.x, p.y);
+                ctx.scale(juiceOut.scaleX, juiceOut.scaleY);
+                ctx.translate(-p.x, -p.y);
+                if (playerJuice.whiteFlash > 0.05) ctx.filter = hitstopBlinkFilter;
                 avatar(
                     a,
                     state.level,
@@ -4830,6 +4977,8 @@ export function createMineView(canvas, touchControls) {
                     true,
                     state.emoteBubbles?.get(a.id),
                 );
+                ctx.restore();
+            }
             if (kind === 'other') {
                 const lift =
                     Math.abs(p.x - playerScreen.x) < 69 && Math.abs(p.y - playerScreen.y) < 39
@@ -4891,6 +5040,36 @@ export function createMineView(canvas, touchControls) {
             ctx.fillStyle = vignette;
             ctx.fillRect(0, 0, w, h);
         }
+        if (floor) {
+            // Blob contact shadows for the miners and airborne shards;
+            // rocks already carry a baked ground shadow in the scene.
+            const toCss = (p) => ({
+                x: p.x * layout.scale + layout.ox,
+                y: p.y * layout.scale + layout.oy,
+            });
+            const shadowPoses = [{ ...toCss(playerScreen), radius: 15 * layout.scale, alpha: 0.3 }];
+            for (const other of state.others ?? []) {
+                shadowPoses.push({
+                    ...toCss(project(other)),
+                    radius: 15 * layout.scale,
+                    alpha: 0.26,
+                });
+            }
+            for (const shardPiece of state.shards ?? []) {
+                if (!(shardPiece.z > 2)) continue;
+                shadowPoses.push({
+                    ...toCss(project(shardPiece)),
+                    height: shardPiece.z * layout.scale,
+                    radius: 7 * layout.scale,
+                    alpha: 0.24,
+                });
+            }
+            floor.present({
+                dtMs,
+                shadowPoses,
+                chromaticAberration: reducedMotion.matches ? 0 : chromatic * 7,
+            });
+        }
     }
     // Allocate and touch the real backing surface before network playback starts.
     const initialDpr = canvasDpr();
@@ -4904,6 +5083,7 @@ export function createMineView(canvas, touchControls) {
         destroy() {
             resizeObserver.disconnect();
             window.removeEventListener('resize', invalidateViewport);
+            floor?.dispose();
         },
         renderScale: () => backingScales[qualityLevel],
         screenAngle(vector) {

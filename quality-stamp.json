@@ -22,13 +22,6 @@
       "reason": "진행도 캡처 정렬 테스트와 골든 쌍대 비교를 한 적이 없다",
       "review_condition": "다음 비주얼 패스에서 전후 캡처와 정렬 테스트를 붙인다",
       "rule_id": "QLT-012"
-    },
-    {
-      "approved_at": "2026-12-23",
-      "expires_at": "2027-01-23",
-      "reason": "GameKit 핀이 v0.69.3으로 최신 v0.72.0보다 낡았고, 시각 저점 기본값(후처리·juice·particles·camera-feel·blob shadow) 모듈이 vendor에 없다",
-      "review_condition": "GameKit 핀 업그레이드 작업에서 시각 저점 기본값 연동까지 같이 판단한다",
-      "rule_id": "QLT-002"
     }
   ],
   "game": "bloom-pickaxe",

@@ -1,6 +1,14 @@
 {
-    "distCommit": "2e01f216b3bfac6ccd545fba0064d79e7280635e",
+    "distCommit": "42c7cfabcb7af5a644e65163ea160cb0629038d6",
     "modules": {
+        "blob-shadow": {
+            "file": "blob-shadow.js",
+            "sha256": "1b5854a7cffd671f4f86c2a25632135eafdac6e911b46fc3503b60169e18e95f"
+        },
+        "camera-feel": {
+            "file": "camera-feel.js",
+            "sha256": "0dd95a1f3fd025fb913a9dd243e1c0467ba85861d06f7508abb89530d5f8e357"
+        },
         "deterministic": {
             "file": "deterministic.js",
             "sha256": "fa267aa2732e6cad497d642e4fbe651441aca281c288df02ef517b7bae264e5b"
@@ -11,7 +19,7 @@
         },
         "game-server": {
             "file": "game-server.js",
-            "sha256": "77c19acf13aa7761c8530375fde8acaf398726d3f3ccd5bd205ab4980de597a5"
+            "sha256": "1338dc1ca7816c993cb7209a819b0fa09e5dc9eaeec5f6f0d61f789cdb5a2f4e"
         },
         "game-server-cloudflare": {
             "file": "game-server-cloudflare.js",
@@ -21,13 +29,25 @@
             "file": "input.js",
             "sha256": "53bbd42847f98041c2a1ca5ca07f943a46b7a08d854df4c87eef6875d24f3eaa"
         },
+        "juice": {
+            "file": "juice.js",
+            "sha256": "83fba49aee90a2c2662907d3cf68f140bdf6a61a2012817bb0e7f1d78d7ce8f1"
+        },
         "multiplayer": {
             "file": "multiplayer.js",
-            "sha256": "d1cc3f20879b92f8013ced2027cdfc5af7d48daa80d8e96b86fc8035331a659f"
+            "sha256": "a2098f2fdb00a33360cbcb71cb2254705c7ff74e058b4e96554f3bc059e69814"
+        },
+        "particles": {
+            "file": "particles.js",
+            "sha256": "3d79f686fda4fa25285c6eda347a57cafe91cf403c3697fdeba5ffd1770e9d65"
         },
         "pwa": {
             "file": "pwa.js",
             "sha256": "02a6dfc400fcdae847b6e5dfc0ec19ecbe8144ecf77ecfe15f20981310693022"
+        },
+        "rendering": {
+            "file": "rendering.js",
+            "sha256": "97740ce979e3b466cdae2fefd95df941b58a58ee5b7c23ccc976d8de03e6727c"
         },
         "save": {
             "file": "save.js",
@@ -39,7 +59,7 @@
         },
         "simulation-host": {
             "file": "simulation-host.js",
-            "sha256": "a8cfd1a14676dc494356338ba107eda504b0d1464176bd122f8c27d576a70bf1"
+            "sha256": "3612e936976a9e49d3efefca4659e1fb22c4c558e23b6ccc4004c59f67b23f1b"
         },
         "simulation-host-worker": {
             "file": "simulation-host-worker.js",
@@ -47,16 +67,16 @@
         },
         "transport": {
             "file": "transport.js",
-            "sha256": "f9a50846ff8d4f2010ac6d5151632fd9a7676f8a2b6961e997815a6179e3f074"
+            "sha256": "47e23087f4171e1b12e43cba0fb0abc961fd169f5114f9adacdd6865f7b7aa5f"
         }
     },
     "repository": "byh-playground/bloom-gamekit",
-    "sourceCommit": "92f8d7907baf11fd66f280fa56eb73f1ec9c5617",
+    "sourceCommit": "b129196f0935b9ffc6dde4a07cd1b547f05f7e1a",
     "tools": {
         "pwa-build": {
             "file": "pwa-build.mjs",
-            "sha256": "987073c67cc6637f69e49205ddc721ea2d9fed66efb22b7166d957bc0caf5339"
+            "sha256": "d9d8ac0cf89eb8d977e74eb105af270b814b1e9f204c6a90d8d52eb7b99917ff"
         }
     },
-    "version": "v0.69.3"
+    "version": "v0.72.0"
 }
