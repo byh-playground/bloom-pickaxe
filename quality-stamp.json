@@ -4,21 +4,21 @@
   "exceptions": [
     {
       "approved_at": "2026-12-23",
-      "expires_at": "2027-01-23",
-      "reason": "spec/expansion-ladder.md가 없다. 콘텐츠(src/world) 확장이 사다리 표 없이 이뤄져 왔다",
-      "review_condition": "다음 콘텐츠 확장 작업 시작 시 사다리 표를 먼저 작성한다",
+      "expires_at": "2027-02-23",
+      "reason": "spec/expansion-ladder.md와 예고 빛기둥·귀환 보상은 v1.6.0에서 갖췄으나, 등급 해금 동사가 옛 공간을 다르게 읽게 하지 못한다(스윙/대시 수치 강화에 머묾). 사다리 표에 미달로 표시했다",
+      "review_condition": "다음 콘텐츠 확장 작업에서 해금 동사 1개를 검토하고, 넣지 않기로 하면 그 판단을 사다리 표에 기록한다",
       "rule_id": "QLT-011"
     },
     {
       "approved_at": "2026-12-23",
-      "expires_at": "2027-01-23",
-      "reason": "진행도 캡처 정렬 테스트와 골든 쌍대 비교를 한 적이 없다",
-      "review_condition": "다음 비주얼 패스에서 전후 캡처와 정렬 테스트를 붙인다",
+      "expires_at": "2027-02-23",
+      "reason": "진행도 캡처 정렬 테스트는 v1.6.0에서 자가 판정 5/5로 기록했으나(docs/quality/2026-12-23-expansion-captures.md), 독립 판정과 골든 통과 항목 쌍대 비교가 없다",
+      "review_condition": "다음 비주얼 패스 또는 마일스톤에서 사용자/독립 판정으로 정렬을 재확인하고 골든 쌍대를 붙인다",
       "rule_id": "QLT-012"
     }
   ],
   "game": "bloom-pickaxe",
-  "reference_commit": "ecef914",
+  "reference_commit": "8d7f549",
   "rule_refs": [
     "QLT-001",
     "QLT-002",
