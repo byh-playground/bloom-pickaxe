@@ -1,0 +1,16 @@
+{
+ "metrics": {
+  "time_to_first_reward_sec": 1.6666666666666667,
+  "meaningful_decision_interval_sec": 0.09999999999999964,
+  "novelty_interval_sec": {
+   "early": 6.8
+  },
+  "recovery_time_sec": 0.8999999999999986,
+  "degenerate_strategy_win_rate_ratio": 0.36276847602198237,
+  "skill_gap": {
+   "random": 11130,
+   "reasonable": 175505,
+   "lookahead": 198094
+  }
+ }
+}

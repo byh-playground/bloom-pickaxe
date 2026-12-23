@@ -499,9 +499,9 @@ export function createGameSession({
         const prompt = nearPrimed
             ? dashReady
                 ? touchScreen.matches
-                    ? '금이 갔어요! 대시 버튼으로 밀어붙여 연쇄 파쇄!'
-                    : '금이 갔어요! Space·클릭 대시로 밀어붙여 연쇄 파쇄!'
-                : '대시 충전 중… 스틱으로 밀어붙여도 깨져요'
+                    ? '금이 갔어요! 바로 대시하면 타이밍 파쇄 보너스!'
+                    : '금이 갔어요! 바로 Space·클릭 대시하면 타이밍 파쇄 보너스!'
+                : '대시 충전 중… 밀어붙이면 부분 수확만 돼요'
             : null;
         updateText(
             status,

@@ -58,7 +58,8 @@ export function createSound() {
             }
         }
         const strength = mark.strength ?? 0.75;
-        const tierPitch = 1 + (mark.combo ? Math.min(mark.combo, 10) * 0.05 : 0);
+        const tierPitch =
+            (1 + (mark.combo ? Math.min(mark.combo, 10) * 0.05 : 0)) * (mark.timing ? 1.18 : 1);
         const hard = mark.kind === 'clink';
         const rock = mark.kind === 'cut' || mark.kind === 'split' || mark.kind === 'finisher';
         const split = mark.kind === 'split';
