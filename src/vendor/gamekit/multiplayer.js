@@ -61,11 +61,11 @@ function retainRemoved(next, previous, { origin, timeMs, nowMs, delayMs }) {
   if (!delayMs) {
     return;
   }
-  for (const [ID, OLD] of previous) {
-    if (!next.has(ID)) {
+  for (const [ID2, OLD] of previous) {
+    if (!next.has(ID2)) {
       const REMOVED_AT = Number.isFinite(OLD.removedAt) ? OLD.removedAt : origin + timeMs;
       if (nowMs - delayMs < REMOVED_AT) {
-        next.set(ID, {
+        next.set(ID2, {
           ...OLD,
           removedAt: REMOVED_AT
         });
@@ -1346,9 +1346,9 @@ var PresentationRuntime = class {
     }
     this.#frameSerial++;
     this.#previewSelection = NEXT;
-    for (const ID of this.#preview.keys()) {
-      if (!NEXT.has(ID) || NEXT.get(ID) !== this.#preview.get(ID).generation) {
-        this.#preview.delete(ID);
+    for (const ID2 of this.#preview.keys()) {
+      if (!NEXT.has(ID2) || NEXT.get(ID2) !== this.#preview.get(ID2).generation) {
+        this.#preview.delete(ID2);
       }
     }
   }
@@ -1361,21 +1361,21 @@ var PresentationRuntime = class {
   releasePreview(nowMs) {
     nowMs = this.#clock(nowMs);
     if (this.#delayMs) {
-      for (const [ID, PREVIEW] of this.#preview) {
+      for (const [ID2, PREVIEW] of this.#preview) {
         if (PREVIEW.releaseAt !== void 0) {
           continue;
         }
-        const TRACK = this.#tracks.get(ID);
+        const TRACK = this.#tracks.get(ID2);
         if (!TRACK || TRACK.generation !== PREVIEW.generation) {
           continue;
         }
-        const PAUSED = this.#pausedView?.items.get(ID), FROZEN = PAUSED?.generation === PREVIEW.generation ? captureRenderData(PREVIEW.plan, PAUSED.model) : null, FROM = FROZEN ? FROZEN.values.slice() : PREVIEW.plan.fields.map((_, i) => this.#value(PREVIEW, i, nowMs)), RESET = /* @__PURE__ */ new Set();
+        const PAUSED = this.#pausedView?.items.get(ID2), FROZEN = PAUSED?.generation === PREVIEW.generation ? captureRenderData(PREVIEW.plan, PAUSED.model) : null, FROM = FROZEN ? FROZEN.values.slice() : PREVIEW.plan.fields.map((_, i) => this.#value(PREVIEW, i, nowMs)), RESET = /* @__PURE__ */ new Set();
         inferStateResets(PREVIEW.plan.policies, FROZEN ?? PREVIEW.target, TRACK.target, RESET);
         for (const I of RESET) {
           FROM[I] = TRACK.target.values[I];
         }
         const DISPLAY_TIME = this.#playhead ? this.#displayTime(nowMs) : null, RELEASE_AT = this.#playhead ? Infinity : Math.max(nowMs, this.#origin + TRACK.timeMs + this.#delayMs), START = this.#playhead ? DISPLAY_TIME : nowMs, END = this.#playhead ? Math.max(DISPLAY_TIME, TRACK.timeMs) : RELEASE_AT;
-        this.#preview.set(ID, {
+        this.#preview.set(ID2, {
           ...PREVIEW,
           from: FROM,
           target: TRACK.target,
@@ -1390,8 +1390,8 @@ var PresentationRuntime = class {
       this.#now = nowMs;
       return;
     }
-    for (const [ID, PREVIEW] of this.#preview) {
-      const TRACK = this.#tracks.get(ID);
+    for (const [ID2, PREVIEW] of this.#preview) {
+      const TRACK = this.#tracks.get(ID2);
       if (!TRACK || TRACK.generation !== PREVIEW.generation) {
         continue;
       }
@@ -2031,8 +2031,8 @@ var PresentationRuntime = class {
       forEach: (visit) => {
         CHECK();
         if (this.#pausedView) {
-          for (const [ID, ITEM] of this.#pausedView.items) {
-            visit(ITEM.model, ID, ITEM.generation);
+          for (const [ID2, ITEM] of this.#pausedView.items) {
+            visit(ITEM.model, ID2, ITEM.generation);
           }
           return;
         }
@@ -2327,7 +2327,7 @@ function limits(options = {}) {
   return Object.freeze(RESULT);
 }
 function normalizeGroup(group, maxPlayers = DEFAULT_LIMITS.maxPlayers) {
-  const ID = identifier(group.id);
+  const ID2 = identifier(group.id);
   const EPOCH = integer(group.epoch, "epoch");
   const HOST_ID = identifier(group.hostId);
   if (!Array.isArray(group.players) || !group.players.length || group.players.length > maxPlayers) {
@@ -2339,7 +2339,7 @@ function normalizeGroup(group, maxPlayers = DEFAULT_LIMITS.maxPlayers) {
     throw new TypeError("Invalid region roster");
   }
   return Object.freeze({
-    id: ID,
+    id: ID2,
     epoch: EPOCH,
     hostId: HOST_ID,
     ...HOST_KIND === "server" ? { hostKind: HOST_KIND } : {},
@@ -2381,7 +2381,7 @@ function copyPayload(payload, maxBytes) {
 function wouldDiscardAdmission(players, group, stopTick) {
   return players.ticks.slice(group.players.length).some((tick) => tick >= stopTick);
 }
-var RegionInputHost = class {
+var RegionInputHost = class _RegionInputHost {
   #group;
   #limits;
   #nextTick;
@@ -2395,6 +2395,126 @@ var RegionInputHost = class {
     this.#group = normalizeGroup(group, this.#limits.maxPlayers);
     this.#players = createAdmissions(this.#group);
     this.#nextTick = integer(tick, "tick");
+  }
+  /** Cold-path copy for successor transport to replay already accepted ordered inputs. */
+  readOpenReservations() {
+    let tick = -1;
+    let order = 0;
+    return this.#pending.map((command) => {
+      if (command.tick !== tick) {
+        tick = command.tick;
+        order = 0;
+      }
+      return Object.freeze({
+        tick,
+        order: order++,
+        playerIndex: this.playerIndex(command.playerId),
+        sequence: command.sequence,
+        payload: command.payload.slice()
+      });
+    });
+  }
+  /** Cold-path RAM capture. Bind its exact bytes to trusted checkpoint evidence outside the host. */
+  captureRecovery() {
+    return JSON.stringify({
+      schema: 1,
+      group: this.#group,
+      limits: this.#limits,
+      nextTick: this.#nextTick,
+      stopTick: Number.isFinite(this.#stopTick) ? this.#stopTick : null,
+      admissions: this.#players.ids.slice(this.#group.players.length).map((playerId) => [playerId, this.#players.ticks[this.playerIndex(playerId)]]),
+      sequences: [...this.#sequences],
+      reservedThrough: [...this.#reservedThrough],
+      pending: this.#pending.map(({ tick, playerId, sequence, payload }) => [
+        tick,
+        playerId,
+        sequence,
+        [...payload]
+      ])
+    });
+  }
+  /**
+   * Restore an exact same-epoch host snapshot while fenced. The caller must obtain the digest from independent,
+   * authenticated boundary evidence, not from the same untrusted payload. This does not grant ownership or prove
+   * that a crashed host never produced a newer boundary.
+   */
+  static async restoreRecovery(raw, { group, nextTick, sha256, options } = {}) {
+    const HOST = new _RegionInputHost({ group, tick: nextTick, options });
+    integer(nextTick, "recovery boundary");
+    const LIMIT = HOST.#limits;
+    const MAX_SIZE = Math.min(
+      16 * 1024 * 1024,
+      4096 + LIMIT.maxPlayers * 3200 + LIMIT.maxPendingCommands * (4 * LIMIT.maxPayloadBytes + 1024)
+    );
+    if (typeof raw !== "string" || raw.length > MAX_SIZE || !/^[0-9a-f]{64}$/.test(sha256 ?? "")) {
+      throw new TypeError("Invalid region recovery proof");
+    }
+    const HASH = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+    const ACTUAL = [...new Uint8Array(HASH)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    if (ACTUAL !== sha256) {
+      throw new Error("Region recovery digest mismatch");
+    }
+    const SNAPSHOT = JSON.parse(raw);
+    if (SNAPSHOT?.schema !== 1 || SNAPSHOT.nextTick !== HOST.nextTick || JSON.stringify(SNAPSHOT.group) !== JSON.stringify(HOST.group) || !Object.keys(LIMIT).every((key) => LIMIT[key] === SNAPSHOT.limits?.[key])) {
+      throw new Error("Region recovery boundary, epoch, group, or limits mismatch");
+    }
+    HOST.#restoreRecoveryState(SNAPSHOT);
+    if (HOST.captureRecovery() !== raw) {
+      throw new Error("Region recovery not canonical");
+    }
+    return HOST;
+  }
+  #restoreRecoveryState(snapshot) {
+    const LIMIT = this.#limits;
+    const {
+      admissions: ADMISSIONS,
+      sequences: SEQUENCES,
+      reservedThrough: RESERVED_THROUGH,
+      pending: PENDING,
+      stopTick: STOP_TICK
+    } = snapshot;
+    if (!Array.isArray(ADMISSIONS) || !Array.isArray(SEQUENCES) || !Array.isArray(RESERVED_THROUGH) || !Array.isArray(PENDING) || ADMISSIONS.length > LIMIT.maxPlayers - this.#players.ids.length || SEQUENCES.length > LIMIT.maxPlayers || RESERVED_THROUGH.length !== (LIMIT.reservationWindowTicks ? SEQUENCES.length : 0) || PENDING.length > LIMIT.maxPendingCommands) {
+      throw new TypeError("Invalid region recovery state");
+    }
+    for (const [ID2, TICK2] of ADMISSIONS) {
+      authorizeAdmission(this.#players, this.#group, LIMIT.maxPlayers, ID2, TICK2, 0);
+    }
+    for (const [ID2, SEQUENCE] of SEQUENCES) {
+      if (!this.isPlayerActive(ID2) || this.#sequences.has(ID2)) {
+        throw new RangeError("Invalid recovery high-water player");
+      }
+      this.#sequences.set(ID2, integer(SEQUENCE, "recovery sequence"));
+    }
+    for (const [ID2, TICK2] of RESERVED_THROUGH) {
+      if (!this.#sequences.has(ID2) || this.#reservedThrough.has(ID2)) {
+        throw new RangeError("Invalid recovery reservation player");
+      }
+      this.#reservedThrough.set(ID2, integer(TICK2, "recovery reservation"));
+    }
+    const PENDING_SEQUENCES = /* @__PURE__ */ new Map();
+    for (const [TICK2, PLAYER_ID, SEQUENCE, PAYLOAD] of PENDING) {
+      const HIGH = this.#sequences.get(PLAYER_ID);
+      integer(TICK2, "recovery pending tick", this.#pending.at(-1)?.tick ?? this.#nextTick);
+      if (HIGH === void 0 || TICK2 - this.#nextTick >= LIMIT.maxBufferedTicks || LIMIT.reservationWindowTicks && TICK2 > this.#reservedThrough.get(PLAYER_ID) || !Array.isArray(PAYLOAD) || PAYLOAD.length > LIMIT.maxPayloadBytes) {
+        throw new RangeError("Invalid region recovery pending command");
+      }
+      integer(SEQUENCE, "pending sequence", (PENDING_SEQUENCES.get(PLAYER_ID) ?? -1) + 1, HIGH);
+      PENDING_SEQUENCES.set(PLAYER_ID, SEQUENCE);
+      this.#pending.push({
+        tick: TICK2,
+        playerId: PLAYER_ID,
+        sequence: SEQUENCE,
+        payload: Uint8Array.from(PAYLOAD, (byte) => integer(byte, "pending byte", 0, 255))
+      });
+    }
+    for (const [ID2, SEQUENCE] of PENDING_SEQUENCES) {
+      if (this.#sequences.get(ID2) !== SEQUENCE) {
+        throw new RangeError("Incomplete region recovery pending sequence");
+      }
+    }
+    if (STOP_TICK !== null) {
+      this.stopAt(STOP_TICK);
+    }
   }
   get group() {
     return this.#group;
@@ -4545,7 +4665,7 @@ var FIXED_POINT = Object.freeze({
 });
 
 // modules/_rollback-shared/version.js
-var VERSION = "0.69.3";
+var VERSION = "0.72.0";
 
 // modules/_rollback-shared/protocol.js
 var REPLAY_FORMAT_VERSION = "0.3.0-dev";
@@ -6458,8 +6578,8 @@ var RollbackSession = class {
     this._send(peer, W.finish());
   }
   _sendClock(peer, now, replyTo) {
-    const ID = this._nextSequence();
-    const W = beginPacket(TYPE.CLOCK, ID, this._wireTag);
+    const ID2 = this._nextSequence();
+    const W = beginPacket(TYPE.CLOCK, ID2, this._wireTag);
     W.u32(this.tick);
     W.i32(this.confirmedTick);
     W.i32(this._through[peer.index]);
@@ -6468,7 +6588,7 @@ var RollbackSession = class {
     const DATA = W.finish();
     if (this._send(peer, DATA)) {
       if (replyTo === void 0) {
-        peer.pendingPings.set(ID, now);
+        peer.pendingPings.set(ID2, now);
         peer.lastSent = now;
       }
       while (peer.pendingPings.size > 32) {
@@ -7402,17 +7522,17 @@ var RollbackSession = class {
         throw new Error("resume input suffix shape");
       }
       for (let p = 0; p < this.players.length; p++) {
-        const ID = this.players[p], INCOMING = FRAME.inputs[p], KNOWN = this._inputs[p].get(TICK2);
-        if (INCOMING?.playerId !== ID || INCOMING.predicted || !Array.isArray(INCOMING.commands) || !KNOWN && (TICK2 < this.confirmedBoundary || ID === this.localPlayerId) || KNOWN && !frameEqual(KNOWN, INCOMING)) {
+        const ID2 = this.players[p], INCOMING = FRAME.inputs[p], KNOWN = this._inputs[p].get(TICK2);
+        if (INCOMING?.playerId !== ID2 || INCOMING.predicted || !Array.isArray(INCOMING.commands) || !KNOWN && (TICK2 < this.confirmedBoundary || ID2 === this.localPlayerId) || KNOWN && !frameEqual(KNOWN, INCOMING)) {
           throw new Error("resume input conflicts with retained agreement");
         }
         for (const COMMAND of INCOMING.commands) {
-          SEQUENCES.set(ID, Math.max(SEQUENCES.get(ID), COMMAND.sequence));
+          SEQUENCES.set(ID2, Math.max(SEQUENCES.get(ID2), COMMAND.sequence));
         }
       }
     }
-    for (const ID of this.players) {
-      if (bootstrap.commandSequences?.[ID] !== SEQUENCES.get(ID)) {
+    for (const ID2 of this.players) {
+      if (bootstrap.commandSequences?.[ID2] !== SEQUENCES.get(ID2)) {
         throw new Error("resume command sequence conflicts with retained agreement");
       }
     }
@@ -8458,6 +8578,10 @@ var StarRollbackReplica = class {
   #window;
   #tickMs;
   #reservationLeadTicks;
+  #resolveReservationTick;
+  #resolvePredictionTarget;
+  #predictionReady = false;
+  #lastReservedTick = -1;
   #primeHeadroomTicks;
   #maxHistoryBytes;
   #maxGraphHistoryBytes;
@@ -8498,6 +8622,8 @@ var StarRollbackReplica = class {
     confirmedSnapshotIntervalTicks,
     checksumIntervalTicks,
     reservationLeadTicks,
+    resolveReservationTick,
+    resolvePredictionTarget,
     primeHeadroomTicks = 0,
     pollAcceptedCommands,
     onEvent,
@@ -8530,6 +8656,14 @@ var StarRollbackReplica = class {
     this.#playerId = localPlayerId;
     this.#window = windowTicks;
     this.#tickMs = tickMs;
+    if (resolveReservationTick !== void 0 && (typeof resolveReservationTick !== "function" || reservationLeadTicks === void 0)) {
+      throw new TypeError("Reservation target resolver requires reserved star input");
+    }
+    this.#resolveReservationTick = resolveReservationTick;
+    if (resolvePredictionTarget !== void 0 && typeof resolvePredictionTarget !== "function") {
+      throw new TypeError("Invalid prediction target resolver");
+    }
+    this.#resolvePredictionTarget = resolvePredictionTarget;
     this.#reservationLeadTicks = reservationLeadTicks;
     this.#primeHeadroomTicks = primeHeadroomTicks;
     this.#maxHistoryBytes = maxHistoryBytes;
@@ -8562,6 +8696,9 @@ var StarRollbackReplica = class {
   }
   /** True once the live world has reached its preferred execution headroom. */
   get primed() {
+    if (this.#resolvePredictionTarget) {
+      return this.#predictionReady;
+    }
     return this.#primeHeadroomTicks === 0 || this.#tick >= this.#replica.sealedThrough + this.#primeHeadroomTicks;
   }
   get failed() {
@@ -8668,6 +8805,25 @@ var StarRollbackReplica = class {
     const GRID = boundary - boundary % this.#confirmedSnapshotIntervalTicks;
     return GRID > this.#anchorTick ? GRID : void 0;
   }
+  /** Cold path only: export the exact applied terminal boundary, rather than the periodic grid anchor. */
+  saveExactConfirmed(expectedBoundary) {
+    this.#checkIdle();
+    if (!Number.isSafeInteger(expectedBoundary) || expectedBoundary !== this.confirmedBoundary) {
+      return null;
+    }
+    this.resetPrediction();
+    if (this.#tick !== expectedBoundary) {
+      return null;
+    }
+    if (this.#graphMode && typeof this.#adapter.exportConfirmed !== "function") {
+      throw new Error("Graph rollback exact export requires adapter.exportConfirmed");
+    }
+    const BYTES = this.#graphMode ? this.#adapter.exportConfirmed(this.#adapter.saveGraph()) : this.#adapter.save();
+    if (!(BYTES instanceof Uint8Array)) {
+      throw new TypeError("Exact export must return Uint8Array bytes");
+    }
+    return { tick: this.#tick, bytes: Uint8Array.from(BYTES) };
+  }
   /** Export the retained confirmed state. Send the journal starting at the returned tick. */
   saveConfirmed() {
     this.#checkIdle();
@@ -8697,12 +8853,19 @@ var StarRollbackReplica = class {
     const OWNED = Uint8Array.from(payload);
     this.#busy = true;
     try {
-      const REQUESTED = Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
+      const DEFAULT_TICK = Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
+      const REQUESTED = this.#chooseReservationTick(sequence, DEFAULT_TICK);
+      if (REQUESTED === null) {
+        return false;
+      }
       const OUTBOUND = Uint8Array.from(OWNED);
       if ((RESERVED ? send(sequence, OUTBOUND, REQUESTED) : send(sequence, OUTBOUND)) !== true) {
         return false;
       }
       this.#lastSubmitted = sequence;
+      if (this.#resolveReservationTick) {
+        this.#lastReservedTick = REQUESTED;
+      }
       const TICK2 = RESERVED ? REQUESTED : Math.max(this.#tick, this.#replica.sealedThrough + LEAD);
       const LIMIT = this.confirmedBoundary + this.#window;
       const AT_LIVE_LIMIT = this.#primeHeadroomTicks > 0 && TICK2 === this.#tick && TICK2 === LIMIT;
@@ -8723,6 +8886,31 @@ var StarRollbackReplica = class {
       this.#busy = false;
       this.#drainReceipts();
     }
+  }
+  #chooseReservationTick(sequence, defaultTick) {
+    if (!this.#resolveReservationTick) {
+      return defaultTick;
+    }
+    const LOWER = Math.max(this.#tick, this.#replica.sealedThrough, this.#lastReservedTick);
+    const LIMIT = this.confirmedBoundary + this.#window;
+    const SPEC_MAX = LIMIT - Number(!(this.#primeHeadroomTicks > 0 && this.#tick === LIMIT));
+    const UPPER = Math.min(SPEC_MAX, this.#replica.stopTick - 1);
+    if (LOWER > UPPER) {
+      return null;
+    }
+    const CHOSEN = this.#resolveReservationTick({
+      sequence,
+      localTick: this.#tick,
+      sealedThrough: this.#replica.sealedThrough,
+      confirmedBoundary: this.confirmedBoundary,
+      defaultTick,
+      lowerTick: LOWER,
+      upperTick: UPPER
+    });
+    if (!Number.isSafeInteger(CHOSEN) || CHOSEN < LOWER || CHOSEN > UPPER || !this.#replica.isPlayerActive(this.#playerId, CHOSEN)) {
+      return null;
+    }
+    return CHOSEN;
   }
   /** Stage an ordered reservation for future speculative work without advancing or invalidating the world. */
   receiveAcceptedCommand(command) {
@@ -8868,6 +9056,29 @@ var StarRollbackReplica = class {
     } else {
       this.#confirmedCommands[tick - this.#anchorTick] = commands;
     }
+  }
+  #predictionTarget(nowMs, maxTargetTick) {
+    if (!this.#resolvePredictionTarget) {
+      return maxTargetTick;
+    }
+    const NEXT = this.#resolvePredictionTarget({
+      nowMs,
+      localTick: this.#tick,
+      sealedThrough: this.#replica.sealedThrough,
+      confirmedBoundary: this.confirmedBoundary,
+      defaultTargetTick: Math.min(this.#replica.sealedThrough + this.#primeHeadroomTicks, maxTargetTick),
+      maxTargetTick
+    });
+    if (!Number.isSafeInteger(NEXT) || NEXT < 0) {
+      return null;
+    }
+    let target = NEXT;
+    if (NEXT >= this.#tick) {
+      for (const TICK2 of this.#pending.keys()) {
+        target = Math.max(target, TICK2 + 1);
+      }
+    }
+    return Math.min(target, maxTargetTick);
   }
   #advancePrediction() {
     this.#apply(this.#tick, this.#predictionCommands(this.#tick), true, false);
@@ -9049,12 +9260,10 @@ var StarRollbackReplica = class {
       this.#sealed = null;
       this.#retireAccepted(this.confirmedBoundary);
       const CAN_PREDICT = !recovering && (this.#replica.group.players.includes(this.#playerId) || this.#replica.isPlayerActive(this.#playerId, this.confirmedBoundary - 1));
-      if (this.#primeHeadroomTicks > 0 && CAN_PREDICT) {
-        const FLOOR = Math.min(
-          this.#replica.sealedThrough + this.#primeHeadroomTicks,
-          this.confirmedBoundary + this.#window,
-          this.#replica.stopTick
-        );
+      const MAX_TARGET = Math.min(this.confirmedBoundary + this.#window, this.#replica.stopTick);
+      const PREDICTION_TARGET = CAN_PREDICT ? this.#predictionTarget(now, MAX_TARGET) : null;
+      if ((this.#primeHeadroomTicks > 0 || this.#resolvePredictionTarget) && PREDICTION_TARGET !== null) {
+        const FLOOR = this.#resolvePredictionTarget ? PREDICTION_TARGET : Math.min(this.#replica.sealedThrough + this.#primeHeadroomTicks, MAX_TARGET);
         while (this.#tick < FLOOR && this.#tick >= this.#replica.sealedThrough && count < maxSteps && (count === 0 || nowMs() - START < budgetMs)) {
           this.#advancePrediction();
           changed = true;
@@ -9062,13 +9271,14 @@ var StarRollbackReplica = class {
         }
       }
       const IMMEDIATE_INPUT = this.#primeHeadroomTicks > 0 && this.#pending.has(this.#tick);
-      if (CAN_PREDICT && count < maxSteps && this.#tick >= this.#replica.sealedThrough && this.#tick < this.#replica.stopTick && this.#tick - this.confirmedBoundary < this.#window && (IMMEDIATE_INPUT || this.#nextPredictionAt === null || this.#nextPredictionAt <= now) && (count === 0 || nowMs() - START < budgetMs)) {
+      if (PREDICTION_TARGET !== null && this.#tick < PREDICTION_TARGET && count < maxSteps && this.#tick >= this.#replica.sealedThrough && this.#tick < this.#replica.stopTick && this.#tick - this.confirmedBoundary < this.#window && (IMMEDIATE_INPUT || this.#nextPredictionAt === null || this.#nextPredictionAt <= now) && (count === 0 || nowMs() - START < budgetMs)) {
         const DUE = this.#nextPredictionAt;
         this.#nextPredictionAt = (DUE !== null && DUE <= now && now - DUE < this.#tickMs ? DUE : now) + this.#tickMs;
         this.#advancePrediction();
         changed = true;
         count++;
       }
+      this.#predictionReady = PREDICTION_TARGET !== null && this.#tick >= PREDICTION_TARGET;
       return { count, changed };
     } catch (error) {
       this.#failed = true;
@@ -9525,6 +9735,567 @@ function createMultiplayerInputBridge({ actions, readHeld, encodeEdge = () => nu
   });
 }
 
+// modules/multiplayer/authority-tick-clock.js
+function createAuthorityTickClock({
+  tickRate,
+  reservationWindowTicks,
+  maxSampleAgeMs = 500,
+  maxRttMs = 400,
+  minLeadTicks = 1,
+  epoch = 0
+} = {}) {
+  const VALID = Number.isSafeInteger(tickRate) && tickRate >= 1 && tickRate <= 240 && Number.isSafeInteger(reservationWindowTicks) && reservationWindowTicks >= 1 && reservationWindowTicks <= 32 && Number.isFinite(maxSampleAgeMs) && maxSampleAgeMs > 0 && Number.isFinite(maxRttMs) && maxRttMs > 0 && Number.isSafeInteger(minLeadTicks) && minLeadTicks >= 0 && minLeadTicks < reservationWindowTicks && Number.isSafeInteger(epoch) && epoch >= 0;
+  if (!VALID) {
+    throw new RangeError("Invalid authority clock settings");
+  }
+  const STEP_MS = 1e3 / tickRate;
+  let generation = epoch;
+  let probe = null;
+  let jitterMs = 0;
+  function hasFreshProbe(nowMs) {
+    return probe !== null && Number.isFinite(nowMs) && nowMs >= probe.receivedAtMs && nowMs - probe.receivedAtMs <= maxSampleAgeMs;
+  }
+  return Object.freeze({
+    /** Call only after the authority connector authenticates a new epoch. */
+    reset(newEpoch) {
+      if (!Number.isSafeInteger(newEpoch) || newEpoch <= generation) {
+        return false;
+      }
+      generation = newEpoch;
+      probe = null;
+      jitterMs = 0;
+      return true;
+    },
+    observe({ epoch: seenEpoch, tick, sentAtMs, receivedAtMs } = {}) {
+      if (seenEpoch !== generation || !Number.isSafeInteger(tick) || tick < 0 || !Number.isFinite(sentAtMs) || sentAtMs < 0 || !Number.isFinite(receivedAtMs) || receivedAtMs < sentAtMs || receivedAtMs - sentAtMs > maxRttMs || probe && (sentAtMs <= probe.sentAtMs || receivedAtMs < probe.receivedAtMs || tick < probe.tick)) {
+        return false;
+      }
+      const RTT_MS = receivedAtMs - sentAtMs;
+      if (probe) {
+        jitterMs += (Math.abs(RTT_MS - probe.rttMs) - jitterMs) / 4;
+      }
+      probe = { tick, sentAtMs, receivedAtMs, rttMs: RTT_MS };
+      return true;
+    },
+    /** Advisory host clock. Never advances simulation or certifies an input/tick. */
+    readEstimate(nowMs) {
+      if (!hasFreshProbe(nowMs)) {
+        return null;
+      }
+      return {
+        epoch: generation,
+        sampledNextTick: probe.tick,
+        estimatedNextTick: probe.tick + (nowMs - probe.sentAtMs - probe.rttMs / 2) / STEP_MS,
+        ageMs: nowMs - probe.receivedAtMs,
+        rttMs: probe.rttMs,
+        jitterMs
+      };
+    },
+    /**
+     * Inclusive caller limits. Estimate a room tick at input arrival from
+     * midpoint + estimated uplink + RTT variation; one native tick of
+     * default lead covers unknown phase. Never exceed the newest observed
+     * host admission window. No fresh/safe target returns null, not a catch-up.
+     * It is a scheduling hint, never proof of remote admission; the host
+     * still applies its normal late/too-far checks.
+     */
+    resolveTick({ lowerTick, upperTick } = {}, nowMs) {
+      if (!hasFreshProbe(nowMs) || !Number.isSafeInteger(lowerTick) || lowerTick < 0 || !Number.isSafeInteger(upperTick) || lowerTick > upperTick) {
+        return null;
+      }
+      const ARRIVAL_TICKS = Math.floor((nowMs - probe.sentAtMs + jitterMs) / STEP_MS);
+      const TARGET = Math.max(lowerTick, probe.tick + ARRIVAL_TICKS + minLeadTicks);
+      const MAX = Math.min(upperTick, probe.tick + reservationWindowTicks - 1);
+      return Number.isSafeInteger(TARGET) && TARGET <= MAX ? TARGET : null;
+    }
+  });
+}
+
+// modules/multiplayer/mesh-command-wire.js
+var FORMAT = 1;
+var HEADER_BYTES2 = 13;
+var DIGEST_BYTES = 32;
+var MAX_ROWS = 256;
+var MAX_SEQUENCE_BYTES = 8;
+var MAX_MANIFEST_BYTES = HEADER_BYTES2 + MAX_ROWS * (1 + MAX_SEQUENCE_BYTES) + DIGEST_BYTES;
+var UINT32_MAX = 4294967295;
+function uint(value, max) {
+  if (!Number.isSafeInteger(value) || value < 0 || value > max) {
+    throw new RangeError("Mesh command wire integer outside range");
+  }
+  return value;
+}
+function checkMeshPayloadBytes(payloadBytes) {
+  if (!Number.isInteger(payloadBytes) || payloadBytes < 1 || payloadBytes > 65535) {
+    throw new RangeError("Mesh payloadBytes must fit a nonempty region command");
+  }
+}
+function assertPayload(payload, payloadBytes) {
+  if (!(payload instanceof Uint8Array) || payload.length !== payloadBytes) {
+    throw new TypeError("Mesh command payload length mismatch");
+  }
+}
+function varUintLength(value) {
+  uint(value, Number.MAX_SAFE_INTEGER);
+  let bytes2 = 1;
+  while (value >= 128) {
+    value = Math.floor(value / 128);
+    bytes2 += 1;
+  }
+  return bytes2;
+}
+function writeSequence(bytes2, start, sequence) {
+  while (sequence >= 128) {
+    bytes2[start++] = sequence % 128 + 128;
+    sequence = Math.floor(sequence / 128);
+  }
+  bytes2[start++] = sequence;
+  return start;
+}
+function readSequence(bytes2, start) {
+  let sequence = 0;
+  let multiplier = 1;
+  for (let at = start; at < Math.min(bytes2.length, start + MAX_SEQUENCE_BYTES); at += 1) {
+    const VALUE = bytes2[at];
+    sequence += (VALUE & 127) * multiplier;
+    if (VALUE < 128) {
+      uint(sequence, Number.MAX_SAFE_INTEGER);
+      if (at + 1 - start !== varUintLength(sequence)) {
+        throw new Error("Non-canonical mesh sequence");
+      }
+      return { sequence, end: at + 1 };
+    }
+    multiplier *= 128;
+  }
+  throw new Error("Incomplete mesh sequence");
+}
+function checkRefs(rows) {
+  if (!Array.isArray(rows) || rows.length > MAX_ROWS) {
+    throw new RangeError("Mesh seal rows");
+  }
+  const SEEN = /* @__PURE__ */ new Set();
+  for (const { playerIndex: PLAYER_INDEX, sequence: SEQUENCE } of rows) {
+    uint(PLAYER_INDEX, 255);
+    uint(SEQUENCE, Number.MAX_SAFE_INTEGER);
+    const KEY = PLAYER_INDEX + ":" + SEQUENCE;
+    if (SEEN.has(KEY)) {
+      throw new Error("Duplicate mesh reference");
+    }
+    SEEN.add(KEY);
+  }
+}
+function envelope({ epoch, tick, rows }) {
+  uint(epoch, UINT32_MAX);
+  uint(tick, UINT32_MAX - 1);
+  checkRefs(rows);
+  const ROWS_BYTES = rows.reduce((size, { sequence }) => size + 1 + varUintLength(sequence), 0);
+  const HEADER2 = new Uint8Array(HEADER_BYTES2 + ROWS_BYTES);
+  const VIEW = new DataView(HEADER2.buffer);
+  VIEW.setUint8(0, FORMAT);
+  VIEW.setUint32(1, epoch);
+  VIEW.setUint32(5, tick);
+  VIEW.setUint16(9, rows.length);
+  VIEW.setUint16(11, ROWS_BYTES);
+  let at = HEADER_BYTES2;
+  for (const { playerIndex: PLAYER_INDEX, sequence: SEQUENCE } of rows) {
+    HEADER2[at++] = PLAYER_INDEX;
+    at = writeSequence(HEADER2, at, SEQUENCE);
+  }
+  return HEADER2;
+}
+function readEnvelope(frame, epoch) {
+  if (!(frame instanceof Uint8Array) || frame.length < HEADER_BYTES2) {
+    throw new Error("Truncated mesh manifest");
+  }
+  const VIEW = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  if (VIEW.getUint8(0) !== FORMAT || VIEW.getUint32(1) !== epoch) {
+    throw new Error("Mesh manifest version or epoch mismatch");
+  }
+  const TICK2 = uint(VIEW.getUint32(5), UINT32_MAX - 1);
+  const COUNT = uint(VIEW.getUint16(9), MAX_ROWS);
+  const END = HEADER_BYTES2 + VIEW.getUint16(11);
+  if (frame.length !== END + (COUNT ? DIGEST_BYTES : 0)) {
+    throw new Error("Incorrect mesh manifest size");
+  }
+  const HEADER2 = frame.subarray(0, END);
+  let at = HEADER_BYTES2;
+  const ROWS = [];
+  for (let i = 0; i < COUNT; i += 1) {
+    if (at >= END) {
+      throw new Error("Incomplete mesh slot");
+    }
+    const PLAYER_INDEX = HEADER2[at++];
+    const { sequence: SEQUENCE, end: NEXT } = readSequence(HEADER2, at);
+    ROWS.push({ playerIndex: PLAYER_INDEX, sequence: SEQUENCE });
+    at = NEXT;
+  }
+  if (at !== END) {
+    throw new Error("Trailing mesh references");
+  }
+  checkRefs(ROWS);
+  return { tick: TICK2, rows: ROWS, header: HEADER2, digest: frame.subarray(END) };
+}
+async function digestFor(header, payloads, payloadBytes) {
+  if (payloads.length === 0) {
+    return new Uint8Array();
+  }
+  const BYTES = new Uint8Array(header.length + payloads.length * payloadBytes);
+  BYTES.set(header);
+  payloads.forEach((payload, i) => {
+    assertPayload(payload, payloadBytes);
+    BYTES.set(payload, header.length + i * payloadBytes);
+  });
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", BYTES));
+}
+async function encodeMeshCommandManifest({ epoch, tick, rows, payloadBytes }) {
+  checkMeshPayloadBytes(payloadBytes);
+  const HEADER2 = envelope({ epoch, tick, rows });
+  const DIGEST = await digestFor(
+    HEADER2,
+    rows.map(({ payload }) => payload),
+    payloadBytes
+  );
+  const FRAME = new Uint8Array(HEADER2.length + DIGEST.length);
+  FRAME.set(HEADER2);
+  FRAME.set(DIGEST, HEADER2.length);
+  return FRAME;
+}
+async function reconstructMeshCommandManifest({ frame, epoch, getPayload, getExactPayloads, payloadBytes }) {
+  checkMeshPayloadBytes(payloadBytes);
+  const { tick: TICK2, rows: ROWS, header: HEADER2, digest: DIGEST } = readEnvelope(frame, epoch);
+  const VERIFY = async (payloads2) => {
+    if (!Array.isArray(payloads2) || payloads2.length !== ROWS.length || payloads2.some((payload) => !payload)) {
+      return false;
+    }
+    const ACTUAL = await digestFor(HEADER2, payloads2, payloadBytes);
+    return ACTUAL.every((byte, i) => byte === DIGEST[i]);
+  };
+  let payloads = ROWS.map(({ playerIndex, sequence }) => getPayload(TICK2, playerIndex, sequence));
+  if (!await VERIFY(payloads)) {
+    payloads = await getExactPayloads(TICK2);
+    if (!await VERIFY(payloads)) {
+      throw new Error("Exact host manifest repair failed");
+    }
+  }
+  return {
+    tick: TICK2,
+    commands: ROWS.map((row, order) => ({
+      tick: TICK2,
+      ...row,
+      order,
+      payload: payloads[order].slice()
+    }))
+  };
+}
+
+// modules/multiplayer/mesh-command-receiver.js
+var MAX_PENDING = 512;
+var MAX_WAITING_SEALS = 24;
+var MAX_LOOKAHEAD_TICKS = 36;
+var ID = (tick, index, sequence) => tick + ":" + index + ":" + sequence;
+var MeshCommandReceiver = class {
+  #epoch;
+  #readBinding;
+  #payloadBytes;
+  #validCommand;
+  #deliverProvisional;
+  #deliverCanonical;
+  #requestExact;
+  #pending = /* @__PURE__ */ new Map();
+  #queue = Promise.resolve();
+  #queued = 0;
+  #cursor;
+  #closed = false;
+  constructor({
+    epoch,
+    startTick,
+    readBinding,
+    deliverProvisional,
+    deliverCanonical,
+    requestExact,
+    payloadBytes,
+    validCommand
+  }) {
+    checkMeshPayloadBytes(payloadBytes);
+    this.#payloadBytes = payloadBytes;
+    this.#validCommand = validCommand;
+    if (typeof validCommand !== "function" || !Number.isSafeInteger(epoch) || epoch > 4294967295 || epoch < 0 || !Number.isSafeInteger(startTick) || startTick < 0 || typeof readBinding !== "function" || typeof deliverProvisional !== "function" || typeof deliverCanonical !== "function" || typeof requestExact !== "function") {
+      throw new TypeError("Invalid mesh receiver adapter");
+    }
+    this.#epoch = epoch;
+    this.#cursor = startTick;
+    this.#readBinding = readBinding;
+    this.#deliverProvisional = deliverProvisional;
+    this.#deliverCanonical = deliverCanonical;
+    this.#requestExact = requestExact;
+  }
+  direct(sender, { tick, sequence, payload } = {}) {
+    if (this.#closed || !Number.isSafeInteger(tick) || tick < this.#cursor || tick - this.#cursor >= MAX_LOOKAHEAD_TICKS || !Number.isSafeInteger(sequence) || sequence < 0 || !(payload instanceof Uint8Array) || payload.length !== this.#payloadBytes || !this.#validCommand(payload)) {
+      return false;
+    }
+    const BINDING = this.#readBinding(sender);
+    if (!BINDING || BINDING.epoch !== this.#epoch || !Number.isInteger(BINDING.playerIndex) || BINDING.playerIndex < 0 || BINDING.playerIndex > 255 || !Number.isSafeInteger(BINDING.activeAt) || tick < BINDING.activeAt) {
+      return false;
+    }
+    const { playerIndex: PLAYER_INDEX } = BINDING;
+    const KEY = ID(tick, PLAYER_INDEX, sequence);
+    if (this.#pending.has(KEY) || this.#pending.size >= MAX_PENDING) {
+      return false;
+    }
+    const ROW = { tick, playerIndex: PLAYER_INDEX, sequence, payload: Uint8Array.from(payload) };
+    this.#pending.set(KEY, ROW);
+    this.#deliverProvisional({ ...ROW, payload: ROW.payload.slice() });
+    return true;
+  }
+  seal(frame) {
+    if (this.#closed) {
+      return Promise.resolve(false);
+    }
+    if (!(frame instanceof Uint8Array) || frame.length > MAX_MANIFEST_BYTES || this.#queued >= MAX_WAITING_SEALS) {
+      this.close();
+      return Promise.reject(new Error("Mesh seal receiver capacity or frame error"));
+    }
+    const MESSAGE = Uint8Array.from(frame);
+    this.#queued++;
+    this.#queue = this.#queue.then(async () => {
+      if (this.#closed) {
+        return false;
+      }
+      const { tick: TICK2, commands: COMMANDS } = await reconstructMeshCommandManifest({
+        frame: MESSAGE,
+        payloadBytes: this.#payloadBytes,
+        epoch: this.#epoch,
+        getPayload: (at, playerIndex, sequence) => this.#pending.get(ID(at, playerIndex, sequence))?.payload,
+        getExactPayloads: (at) => {
+          if (at !== this.#cursor || this.#closed) {
+            throw new Error("Unexpected mesh seal boundary");
+          }
+          return this.#requestExact(at);
+        }
+      });
+      if (this.#closed) {
+        return false;
+      }
+      if (TICK2 !== this.#cursor) {
+        throw new Error("Noncontiguous mesh seal");
+      }
+      if (COMMANDS.length) {
+        this.#deliverCanonical(encodeRegionCommands(this.#epoch, COMMANDS));
+      }
+      this.#deliverCanonical(encodeRegionCommandSeal(this.#epoch, TICK2, TICK2 + 1, COMMANDS.length));
+      this.#cursor++;
+      for (const [KEY, ROW] of this.#pending) {
+        if (ROW.tick <= TICK2) {
+          this.#pending.delete(KEY);
+        }
+      }
+      return true;
+    }).catch((error) => {
+      this.close();
+      throw error;
+    }).finally(() => {
+      this.#queued--;
+    });
+    return this.#queue;
+  }
+  close() {
+    this.#closed = true;
+    this.#pending.clear();
+  }
+};
+
+// modules/multiplayer/mesh-host-command-port.js
+var MAX_REPAIR_HISTORY = 24;
+var MAX_OUTGOING = 24;
+var MESH_CANONICAL_TAG = 251;
+function tagged(bytes2) {
+  const FRAME = new Uint8Array(bytes2.length + 1);
+  FRAME[0] = MESH_CANONICAL_TAG;
+  FRAME.set(bytes2, 1);
+  return FRAME;
+}
+var MeshHostCommandPort = class {
+  #sessions = /* @__PURE__ */ new Map();
+  #journal = /* @__PURE__ */ new Map();
+  #serial = Promise.resolve();
+  #generation = 0;
+  #onSeat;
+  #local;
+  #payloadBytes;
+  #sendLocal;
+  #prefix;
+  #connectionOf;
+  constructor({ onSeat = () => {
+  }, payloadBytes, sendLocal, messagePrefix, connectionOf } = {}) {
+    checkMeshPayloadBytes(payloadBytes);
+    if (typeof sendLocal !== "function" || typeof messagePrefix !== "string" || !messagePrefix || typeof connectionOf !== "function" || typeof onSeat !== "function") {
+      throw new TypeError("Invalid mesh host adapter");
+    }
+    this.#payloadBytes = payloadBytes;
+    this.#sendLocal = sendLocal;
+    this.#prefix = messagePrefix;
+    this.#connectionOf = connectionOf;
+    this.#onSeat = onSeat;
+  }
+  startLocal(peer) {
+    this.#local = peer;
+  }
+  startGuest(peer, group, boundary, send) {
+    const SOCKET = peer.socket;
+    if (!SOCKET || !Number.isSafeInteger(boundary) || this.#sessions.has(SOCKET)) {
+      return;
+    }
+    this.#sessions.set(SOCKET, {
+      boundary,
+      epoch: group.epoch,
+      lastRepair: boundary - 1,
+      queued: 0
+    });
+    if (!send({ type: this.#prefix + "-stream", groupId: group.id, epoch: group.epoch, boundary })) {
+      SOCKET.close(1012, "Mesh stream unavailable");
+    }
+  }
+  acceptProvisional(command, epoch) {
+    this.localAccepted(command, epoch);
+    return true;
+  }
+  checkpointProvisional() {
+    return [];
+  }
+  localAccepted(command, epoch) {
+    if (!this.#local?.socket) {
+      return;
+    }
+    this.#sendLocal(this.#local, {
+      type: this.#prefix + "-local-provisional",
+      epoch,
+      ...command,
+      payload: [...command.payload]
+    });
+  }
+  pong(at, host) {
+    return {
+      type: "pong",
+      at,
+      ...host ? {
+        authority: {
+          epoch: host.group.epoch,
+          tick: host.nextTick
+        }
+      } : {}
+    };
+  }
+  seatActivated(peer, info) {
+    this.#onSeat(peer.socket, {
+      ...info,
+      playerId: peer.id,
+      activeAt: peer.activation,
+      connection: this.#connectionOf(peer)
+    });
+  }
+  seal({ group, canonical: packet, playerIndex }) {
+    const { epoch: EPOCH } = group;
+    const TICK2 = packet.fromTick;
+    const ROWS = packet.commands.map(({ playerId, sequence, payload }) => ({
+      playerIndex: playerIndex(playerId),
+      sequence,
+      payload: payload.slice()
+    }));
+    this.#journal.set(TICK2, { epoch: EPOCH, rows: ROWS });
+    while (this.#journal.size > MAX_REPAIR_HISTORY) {
+      this.#journal.delete(this.#journal.keys().next().value);
+    }
+    const G = this.#generation;
+    const OUTGOING = [];
+    this.#serial = this.#serial.then(async () => {
+      if (G !== this.#generation || !OUTGOING.length) {
+        return;
+      }
+      const BYTES = tagged(
+        await encodeMeshCommandManifest({
+          epoch: EPOCH,
+          tick: TICK2,
+          rows: ROWS,
+          payloadBytes: this.#payloadBytes
+        })
+      );
+      if (G !== this.#generation) {
+        return;
+      }
+      for (const { socket: SOCKET, stream: STREAM, send: SEND } of OUTGOING) {
+        if (this.#sessions.get(SOCKET) !== STREAM) {
+          continue;
+        }
+        STREAM.queued--;
+        if (!SEND(BYTES)) {
+          SOCKET.close(1012, "Mesh manifest unavailable");
+        }
+      }
+    }).catch(() => {
+      for (const { socket: SOCKET, stream: STREAM } of OUTGOING) {
+        if (this.#sessions.get(SOCKET) === STREAM) {
+          SOCKET.close(1012, "Mesh manifest invalid");
+        }
+      }
+    });
+    return (peer, send) => {
+      if (peer === this.#local) {
+        const EXACT = ROWS.map((row, order) => ({ tick: TICK2, ...row, order }));
+        if (!EXACT.length || send(encodeRegionCommands(EPOCH, EXACT))) {
+          send(encodeRegionCommandSeal(EPOCH, TICK2, TICK2 + 1, EXACT.length));
+        }
+        return true;
+      }
+      const { socket: SOCKET } = peer;
+      const STREAM = this.#sessions.get(SOCKET);
+      if (STREAM?.epoch !== EPOCH || TICK2 < STREAM.boundary) {
+        return false;
+      }
+      if (STREAM.queued >= MAX_OUTGOING) {
+        SOCKET.close(1012, "Mesh transport backlog");
+      } else {
+        STREAM.queued++;
+        OUTGOING.push({ socket: SOCKET, stream: STREAM, send });
+      }
+      return true;
+    };
+  }
+  receive(peer, request, send) {
+    if (request?.type !== this.#prefix + "-repair") {
+      return false;
+    }
+    const STREAM = this.#sessions.get(peer.socket);
+    const STORED = this.#journal.get(request.tick);
+    if (!STREAM || !Number.isSafeInteger(request.tick) || request.epoch !== STREAM.epoch || STORED?.epoch !== STREAM.epoch || request.tick <= STREAM.lastRepair || request.tick < STREAM.boundary) {
+      return true;
+    }
+    STREAM.lastRepair = request.tick;
+    send({
+      type: this.#prefix + "-exact",
+      epoch: STREAM.epoch,
+      tick: request.tick,
+      payloads: STORED.rows.map(({ payload }) => [...payload])
+    });
+    return true;
+  }
+  detach(socket) {
+    this.#sessions.delete(socket);
+    if (this.#local?.socket === socket) {
+      this.#local = null;
+    }
+  }
+  reset() {
+    this.#generation++;
+    this.#local = null;
+    this.#sessions.clear();
+    this.#journal.clear();
+    this.#serial = Promise.resolve();
+  }
+};
+function createMeshHostCommandPort(options) {
+  return new MeshHostCommandPort(options);
+}
+
 // modules/multiplayer/index.js
 function number(value, label, min, max) {
   if (!Number.isFinite(value) || value < min || value > max) {
@@ -9779,6 +10550,8 @@ var MultiplayerController = class {
     localPlayerId,
     adapter,
     pollAcceptedCommands,
+    resolveReservationTick,
+    resolvePredictionTarget,
     onEvent,
     onConfirmed
   } = {}) {
@@ -9799,6 +10572,8 @@ var MultiplayerController = class {
       localPlayerId,
       adapter,
       pollAcceptedCommands,
+      resolveReservationTick,
+      resolvePredictionTarget,
       onEvent,
       onConfirmed,
       tickMs: this.#settings.tickMs,
@@ -10028,6 +10803,8 @@ var MultiplayerController = class {
 export {
   ActorRegistry,
   CorrectionOffset,
+  MESH_CANONICAL_TAG,
+  MeshCommandReceiver,
   MultiplayerController,
   PresentationRuntime,
   REGION_COMMAND_FRAME,
@@ -10040,8 +10817,10 @@ export {
   RenderObject,
   SpritePose,
   TransformPose,
+  createAuthorityTickClock,
   createCheckpointCatchUp,
   createDesyncVote,
+  createMeshHostCommandPort,
   createMultiplayerInputBridge,
   createRegionBatchJournal,
   createRegionCommandDispatcher,
@@ -10052,7 +10831,9 @@ export {
   createRegionInputReplica,
   createRegionTransition,
   createSingleRegionRecovery,
+  encodeMeshCommandManifest,
   encodeRegionCommandSeal,
   encodeRegionCommands,
-  getRegionCatchUpProgress
+  getRegionCatchUpProgress,
+  reconstructMeshCommandManifest
 };
