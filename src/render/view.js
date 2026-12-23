@@ -2640,14 +2640,37 @@ export function createMineView(canvas, touchControls) {
         const selected = sameActor(state.target?.actor, ore);
         const primed = ore.primed || ore.cracks?.some((crack) => crack.armed);
         if (primed && !ore.boss) {
-            const pulse = reducedMotion.matches ? 0.8 : 0.55 + 0.45 * Math.sin(time / 120);
+            // Fresh crack = timing window: bright white-gold fast pulse.
+            // Stale crack stays dashable for full yield but reads dimmer.
+            const fresh =
+                ore.primedFresh ??
+                (ore.primed?.primedAt !== undefined && time - ore.primed.primedAt <= 1000);
+            const pulse = reducedMotion.matches
+                ? 0.8
+                : 0.55 + 0.45 * Math.sin(time / (fresh ? 70 : 160));
             ctx.save();
-            ctx.globalAlpha = pulse * 0.4;
-            ctx.lineWidth = 5;
-            ellipse(ctx, anchor.x, anchor.y + 4, ore.r * 1.2, ore.r * 0.62, null, '#ffb84d');
+            ctx.globalAlpha = pulse * (fresh ? 0.55 : 0.28);
+            ctx.lineWidth = fresh ? 6 : 5;
+            ellipse(
+                ctx,
+                anchor.x,
+                anchor.y + 4,
+                ore.r * 1.2,
+                ore.r * 0.62,
+                null,
+                fresh ? '#ffe9a3' : '#ffb84d',
+            );
             ctx.globalAlpha = pulse;
-            ctx.lineWidth = 3;
-            ellipse(ctx, anchor.x, anchor.y + 4, ore.r * 1.14, ore.r * 0.58, null, '#ffcf5b');
+            ctx.lineWidth = fresh ? 3.6 : 3;
+            ellipse(
+                ctx,
+                anchor.x,
+                anchor.y + 4,
+                ore.r * 1.14,
+                ore.r * 0.58,
+                null,
+                fresh ? '#fff6cf' : '#ffcf5b',
+            );
             ctx.restore();
         }
         const charging = ore.stage === 'warn' || ore.stage === 'charge';

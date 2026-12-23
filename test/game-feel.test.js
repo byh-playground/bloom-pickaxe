@@ -78,12 +78,12 @@ test('자석 수집: 정지 상태에서도 조각이 빨려 들어와 수집되
     );
     assert.equal(
         shards.reduce((sum, shard) => sum + shard.amount, 0) + world.state.bag.stone,
-        11,
-        '분할해도 총 수확량은 같아야 한다',
+        17,
+        '신선한 금 타이밍 파쇄는 전량 11 + 보너스 6이 분할돼야 한다',
     );
     step(world, 90);
     assert.ok(world.state.stats.pickups >= 3, '움직이지 않아도 자석으로 수집돼야 한다');
-    assert.equal(world.state.bag.stone, 11);
+    assert.equal(world.state.bag.stone, 17);
     world.dispose();
 });
 
@@ -207,4 +207,82 @@ test('클러스터 끼임: 세 돌 사이에서도 어느 방향으로든 빠져
         assert.ok(moved > 90, `방향 ${dx},${dy}: 클러스터에서 빠져나와야 한다: ${moved}`);
         physics.dispose();
     }
+});
+
+function isolatedPrimedRock() {
+    const world = createMineWorld(17);
+    const rock = tutorialRock(world);
+    world.state.rocks = [rock];
+    step(world, 30);
+    assert.ok(rock.primed, '먼저 금이 가야 한다');
+    return { world, rock };
+}
+function harvestTotal(world) {
+    return (
+        world.state.bag.stone +
+        world.state.shards
+            .filter((shard) => shard.collectible)
+            .reduce((sum, shard) => sum + shard.amount, 0)
+    );
+}
+
+test('보상 구조: 신선한 금 타이밍 대시는 보너스 수확·콤보 2·쿨다운 환급', () => {
+    const { world } = isolatedPrimedRock();
+    world.dash();
+    step(world, 40, { x: -1, y: 0 });
+    assert.equal(world.state.stats.kills, 1);
+    assert.equal(world.state.stats.timingBreaks, 1);
+    assert.ok(world.state.stats.bestCombo >= 2, '타이밍 파쇄 콤보는 2부터 쌓인다');
+    assert.equal(harvestTotal(world), 17, '전량 11 + 보너스 6');
+    assert.ok(
+        world.state.dash.readyAt <= world.state.time + 200,
+        '타이밍 파쇄는 대시 쿨다운을 환급한다',
+    );
+    world.dispose();
+});
+
+test('보상 구조: 굳은 금 늦은 대시는 전량 수확이지만 보너스는 없다', () => {
+    const { world, rock } = isolatedPrimedRock();
+    step(world, 45); // 신선 창(1초)을 넘겨 금이 굳는다
+    assert.ok(rock.primed, '굳어도 금은 남아 대시할 수 있다');
+    world.dash();
+    step(world, 40, { x: -1, y: 0 });
+    assert.equal(world.state.stats.kills, 1);
+    assert.equal(world.state.stats.timingBreaks, 0);
+    assert.equal(harvestTotal(world), 11, '늦은 대시는 전량만');
+    world.dispose();
+});
+
+test('보상 구조: 밀어붙이기 파쇄는 부분 수확이고 콤보가 쌓이지 않는다', () => {
+    const { world, rock } = isolatedPrimedRock();
+    const player = world.state.player;
+    for (let tick = 0; tick < 90 && !world.state.stats.kills; tick++) {
+        const dx = rock.x - player.x;
+        const dy = rock.y - player.y;
+        const length = Math.hypot(dx, dy) || 1;
+        world.step({ x: dx / length, y: dy / length });
+    }
+    step(world, 30);
+    assert.equal(world.state.stats.kills, 1);
+    assert.equal(harvestTotal(world), 6, '밀기는 절반만 떨어진다');
+    assert.equal(world.state.stats.bestCombo, 0, '밀기는 콤보를 쌓지 않는다');
+    world.dispose();
+});
+
+test('보상 구조: 금 안 간 돌에 대시하면 둔탁하게 경직된다', () => {
+    const world = createMineWorld(17);
+    const rock = tutorialRock(world);
+    world.state.rocks = [rock];
+    const player = world.state.player;
+    player.x = rock.x + rock.r + 120;
+    player.y = rock.y;
+    world.dash();
+    let staggered = false;
+    for (let tick = 0; tick < 20; tick++) {
+        world.step({ x: -1, y: 0 });
+        if (player.ramRecoverUntil - world.state.time > 180) staggered = true;
+    }
+    assert.ok(staggered, '금 안 간 돌 대시 충돌은 경직이 길어야 한다');
+    assert.equal(world.state.stats.kills, 0);
+    world.dispose();
 });

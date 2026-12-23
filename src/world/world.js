@@ -48,6 +48,18 @@ const dashSpeed = 520;
 const dashDurationMs = 180;
 const dashInvulnMs = 200;
 const comboWindowMs = 2000;
+// Reward structure (v1.5.0): the crack is the decision. Dashing into a
+// freshly cracked rock (timing break) pays bonus yield, double combo,
+// and a dash-cooldown refund, so swing -> dash rhythm out-earns both
+// walk-push breaks (partial yield, no combo, chain only primes) and
+// dash spam (slamming an uncracked rock staggers the miner). Bot bands
+// before this change: dash spam and move-only both matched the
+// reasonable bot (degenerate ratio 1.019 > 0.8 band).
+export const freshCrackMs = 1000;
+const timingYieldBonusRatio = 0.5;
+const timingDashRefundMs = 180;
+const walkRamYieldRatio = 0.5;
+const uncrackedDashStaggerMs = 260;
 export function walkDelta(x, y, dt) {
     const distance = (walkSpeed * dt) / Math.max(1, Math.hypot(x, y));
     return { x: x * distance, y: y * distance };
@@ -508,6 +520,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                 score: 0,
                 combo: 0,
                 bestCombo: 0,
+                timingBreaks: 0,
             },
             message: '',
             pendingDash: false,
@@ -852,18 +865,34 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         actor.kickY = y * limit;
         actor.impact = { at: state.time, x: direction.x, y: direction.y, strength };
     }
-    function fractureOnImpact(session, target, hit, direction, chained = false) {
+    // ramInfo carries how the break was earned ({ dashing, timing }) from
+    // the ram that caused it, including chain breaks, so applyFracture
+    // can pay the timing/dash reward and withhold it from walk pushes.
+    // A walk-push chain into an uncracked neighbour only primes it: the
+    // setup is free, the shatter still wants a dash.
+    function fractureOnImpact(session, target, hit, direction, chained = false, ramInfo = null) {
         if (target.boss || finishers.has(target) || session.level < minerals[target.id].tier)
             return;
         const { primed } = target;
         const action = primed ?? miningAction(session, target, hit);
         let plan = action.plan;
-        if ((primed || chained) && !target.boss) plan = planShatter(target, direction);
+        const walkChainPrime = chained && ramInfo && !ramInfo.dashing && !primed;
+        if ((primed || chained) && !target.boss && !walkChainPrime)
+            plan = planShatter(target, direction);
         target.lastHit = state.time;
         impactFractures.push({
             session,
             at: state.time + (chained ? finisherHitstopMs + chainBeatMs : 0),
-            action: { ...action, plan, direction, claimed: true, chained },
+            action: {
+                ...action,
+                plan,
+                direction,
+                claimed: true,
+                chained,
+                prepare: walkChainPrime || undefined,
+                dashBreak: ramInfo ? ramInfo.dashing : undefined,
+                timingBreak: Boolean(ramInfo?.timing && !chained),
+            },
         });
     }
     function planShatter(target, direction) {
@@ -874,7 +903,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         const roll = rock.ram;
         if (!roll) return;
         rock.ram = null;
-        fractureOnImpact(roll.session, rock, rock, roll.direction);
+        fractureOnImpact(roll.session, rock, rock, roll.direction, false, roll);
     }
     function slam(actor, hit, direction, speed) {
         if (speed < 68 || state.time - (actor.slamAt ?? -Infinity) < 115) return;
@@ -895,7 +924,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             if (incoming > 0.2) {
                 kick(other, direction, transfer * incoming, strength * 0.7);
                 if (actor.ram && speed >= 100 && incoming >= 0.5) {
-                    fractureOnImpact(actor.ram.session, other, hit, direction, true);
+                    fractureOnImpact(actor.ram.session, other, hit, direction, true, actor.ram);
                     finishRam(actor);
                 } else if (
                     actor.stage === 'charge' &&
@@ -1325,7 +1354,13 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
                 result.parts || result.loose
                     ? result
                     : planRock(target, closestOnPath(local, shape, true), true);
-            target.primed = { ...action, plan, prepare: false, ownerId: session.id };
+            target.primed = {
+                ...action,
+                plan,
+                prepare: false,
+                ownerId: session.id,
+                primedAt: state.time,
+            };
             target.cracks = [
                 ...target.cracks.slice(-3),
                 { origin: local, paths: plan.paths, armed: true },
@@ -1333,7 +1368,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             target.geometryRevision++;
             session.message = target.lode
                 ? '금이 갔어요. 돌진을 피해서 옆 광물과 부딪치게 해 보세요.'
-                : name + '에 금이 갔어요. 대시로 밀어붙이면 전량 수확 + 연쇄 파쇄!';
+                : name + '에 금이 갔어요. 바로 대시하면 타이밍 파쇄 보너스!';
             return;
         }
         if (target.polygon && !result.parts && !result.loose) {
@@ -1349,15 +1384,23 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             target.primed = null;
             target.ram = null;
             const pieces = result.parts ?? [result.loose];
-            // Emergency pickaxe hits on a primed rock only chip off 2;
-            // the full remaining yield is reserved for ram/chain breaks.
+            // Emergency pickaxe hits on a primed rock only chip off 2.
+            // A walk-push break pays partial yield and a timing dash
+            // break pays bonus yield on top of the full remaining yield;
+            // late dash and chain breaks pay the full remaining yield.
+            const walkBreak = action.dashBreak === false;
             const amount = emergency
                 ? Math.min(2, target.remainingYield)
                 : result.base.length
                   ? Math.min(2, Math.max(0, target.remainingYield - 4))
-                  : target.remainingYield;
+                  : walkBreak
+                    ? Math.ceil(target.remainingYield * walkRamYieldRatio)
+                    : action.timingBreak
+                      ? target.remainingYield +
+                        Math.ceil(target.remainingYield * timingYieldBonusRatio)
+                      : target.remainingYield;
             harvestAmount = amount;
-            target.remainingYield -= amount;
+            target.remainingYield = Math.max(0, target.remainingYield - amount);
             const push = unit(
                 result.direction.x + direction.x * 0.42,
                 result.direction.y + direction.y * 0.42,
@@ -1419,10 +1462,18 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         }
         if (brokeRock) {
             const stats = session.stats;
-            stats.combo = state.time <= session.comboUntil ? stats.combo + 1 : 1;
-            session.comboUntil = state.time + comboWindowMs;
-            stats.bestCombo = Math.max(stats.bestCombo, stats.combo);
-            stats.score += 100 * Math.min(stats.combo, 10) + harvestAmount * 10;
+            // Combo is the dash finisher's score: walk-push breaks keep
+            // the harvest points but neither grow nor refresh the combo.
+            if (action.dashBreak === false) {
+                stats.score += harvestAmount * 10;
+            } else {
+                const gain = action.timingBreak ? 2 : 1;
+                stats.combo = state.time <= session.comboUntil ? stats.combo + gain : gain;
+                session.comboUntil = state.time + comboWindowMs;
+                stats.bestCombo = Math.max(stats.bestCombo, stats.combo);
+                stats.score += 100 * Math.min(stats.combo, 10) + harvestAmount * 10;
+                if (action.timingBreak) stats.timingBreaks++;
+            }
         }
         const spot = contactPoint({ target, local });
         mark('split', spot.x, spot.y, target.ore ?? target.id, actorKey(target), {
@@ -1432,6 +1483,7 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             amount: harvestAmount,
             combo: brokeRock ? session.stats.combo : 0,
             chained: Boolean(chained),
+            timing: Boolean(action.timingBreak && brokeRock),
             playerId: session.id,
             ...(finalizing && {
                 at: finisherAt,
@@ -1441,11 +1493,15 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
         session.stats.cuts++;
         session.message = target.boss
             ? '대광맥 격파! 조각을 주워 다이아 곡괭이를 완성하세요.'
-            : chained
-              ? '연쇄 파쇄! 옆 광물에서도 조각이 떨어졌어요.'
-              : emergency
-                ? '곡괭이로는 일부만 떨어져요. 대시로 밀면 전량 수확!'
-                : name + (target.polygon ? ' 조각이 떨어졌어요.' : ' 파편이 잘게 깨졌어요.');
+            : action.timingBreak && brokeRock
+              ? '타이밍 파쇄! 보너스 조각 + 대시 쿨다운 환급!'
+              : chained
+                ? '연쇄 파쇄! 옆 광물에서도 조각이 떨어졌어요.'
+                : emergency
+                  ? '곡괭이로는 일부만 떨어져요. 대시로 밀면 전량 수확!'
+                  : action.dashBreak === false && brokeRock
+                    ? '밀어붙여 깨졌지만 일부만 떨어졌어요. 대시 파쇄가 전량이에요.'
+                    : name + (target.polygon ? ' 조각이 떨어졌어요.' : ' 파편이 잘게 깨졌어요.');
     }
     function dropExpeditionReward(session, boss) {
         victoryAtMs = state.time;
@@ -1573,7 +1629,18 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             z: 9,
         });
         const armed = other.primed && session.level >= minerals[ore].tier;
-        const rollSpeed = armed ? Math.max(speed, ramSpeed) * 1.7 : speed * 0.46;
+        // Dashing into an uncracked rock is a dull slam: the rock barely
+        // budges and the miner staggers, so dash spam into solid rock
+        // loses to waiting for the crack. Dodging into empty space and
+        // dashing a cracked rock are untouched.
+        const dullDash = dashing && !armed && session.level >= minerals[ore].tier;
+        if (dullDash) {
+            player.ramRecoverUntil = state.time + uncrackedDashStaggerMs;
+            session.message = '금이 안 간 돌에 대시하면 둔탁하게 튕겨요. 금이 간 뒤 대시하세요.';
+        }
+        const rollSpeed = armed
+            ? Math.max(speed, ramSpeed) * 1.7
+            : speed * (dullDash ? 0.18 : 0.46);
         kick(
             other,
             direction,
@@ -1582,9 +1649,14 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             armed ? 640 : impulseLimit,
         );
         if (!armed) return;
+        const timing = dashing && state.time - (other.primed.primedAt ?? -Infinity) <= freshCrackMs;
+        if (timing)
+            session.dashReadyAt = Math.min(session.dashReadyAt, state.time + timingDashRefundMs);
         other.ram = {
             session,
             direction,
+            dashing,
+            timing,
             until: state.time + pickaxes[session.level].ramRollMs,
         };
         other.stage = 'recover';
@@ -2243,6 +2315,9 @@ export function createMineWorld(seed = 17, { online = false } = {}) {
             chargeDistance,
             heading,
             primed: Boolean(rock.primed),
+            primedFresh: Boolean(
+                rock.primed && state.time - (rock.primed.primedAt ?? -Infinity) <= freshCrackMs,
+            ),
             tutorial: Boolean(rock.slot?.tutorial),
             lastHit: Number.isFinite(rock.lastHit) ? rock.lastHit : -100000,
         };

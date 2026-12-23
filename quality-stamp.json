@@ -12,13 +12,6 @@
     {
       "approved_at": "2026-12-23",
       "expires_at": "2027-01-23",
-      "reason": "봇 밴드 지표가 한 번도 측정되지 않았다. quality-gate 측정 기록이 레포에 없다",
-      "review_condition": "밸런스 수치를 바꾸는 작업에서 첫 측정을 붙인다",
-      "rule_id": "QLT-004"
-    },
-    {
-      "approved_at": "2026-12-23",
-      "expires_at": "2027-01-23",
       "reason": "진행도 캡처 정렬 테스트와 골든 쌍대 비교를 한 적이 없다",
       "review_condition": "다음 비주얼 패스에서 전후 캡처와 정렬 테스트를 붙인다",
       "rule_id": "QLT-012"
