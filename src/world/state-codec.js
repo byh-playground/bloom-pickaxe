@@ -29,50 +29,82 @@ function isPlainObject(value) {
     return proto === Object.prototype || proto === null;
 }
 
+function encodePrimitive(value) {
+    if (value === undefined) return { [TAG]: 'u' };
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+    if (typeof value !== 'number') return undefined;
+    if (Number.isFinite(value)) return value;
+    return { [TAG]: 'n', v: Number.isNaN(value) ? 'NaN' : value > 0 ? 'Inf' : '-Inf' };
+}
+
+function encodeContainer(value, id, encode, transform) {
+    if (Array.isArray(value)) return { [TAG]: 'a', id, items: value.map(encode) };
+    if (value instanceof Map) {
+        return {
+            [TAG]: 'm',
+            id,
+            entries: Array.from(value, ([key, entry]) => [encode(key), encode(entry)]),
+        };
+    }
+    if (value instanceof Set) return { [TAG]: 's', id, items: Array.from(value, encode) };
+    if (!isPlainObject(value))
+        throw new TypeError('State graph only encodes plain objects, arrays, Maps, Sets');
+    // Optional per-object substitution (identity still keys on the
+    // original object): callers strip fields that restore can rebuild.
+    const source = transform ? transform(value) : value;
+    const fields = {};
+    for (const key of Object.keys(source).sort()) {
+        if (key === TAG) throw new TypeError('State graph field name "$" is reserved');
+        fields[key] = encode(source[key]);
+    }
+    return { [TAG]: 'o', id, fields };
+}
+
 export function encodeStateGraph(root, { transform } = {}) {
     const ids = new Map();
     let nextId = 0;
 
     function encode(value) {
-        if (value === undefined) return { [TAG]: 'u' };
-        if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
-        if (typeof value === 'number') {
-            if (Number.isFinite(value)) return value;
-            return { [TAG]: 'n', v: Number.isNaN(value) ? 'NaN' : value > 0 ? 'Inf' : '-Inf' };
-        }
+        const primitive = encodePrimitive(value);
+        if (primitive !== undefined || value === undefined) return primitive;
         if (typeof value !== 'object')
             throw new TypeError('State graph cannot encode ' + typeof value);
         const known = ids.get(value);
         if (known !== undefined) return { [TAG]: 'r', id: known };
         const id = nextId++;
         ids.set(value, id);
-        if (Array.isArray(value)) {
-            return { [TAG]: 'a', id, items: value.map(encode) };
-        }
-        if (value instanceof Map) {
-            return {
-                [TAG]: 'm',
-                id,
-                entries: Array.from(value, ([key, entry]) => [encode(key), encode(entry)]),
-            };
-        }
-        if (value instanceof Set) {
-            return { [TAG]: 's', id, items: Array.from(value, encode) };
-        }
-        if (!isPlainObject(value))
-            throw new TypeError('State graph only encodes plain objects, arrays, Maps, Sets');
-        // Optional per-object substitution (identity still keys on the
-        // original object): callers strip fields that restore can rebuild.
-        const source = transform ? transform(value) : value;
-        const fields = {};
-        for (const key of Object.keys(source).sort()) {
-            if (key === TAG) throw new TypeError('State graph field name "$" is reserved');
-            fields[key] = encode(source[key]);
-        }
-        return { [TAG]: 'o', id, fields };
+        return encodeContainer(value, id, encode, transform);
     }
 
     return encode(root);
+}
+
+function decodeContainer(value, tag, nodes, decode) {
+    if (tag === 'a') {
+        const out = [];
+        nodes.set(value.id, out);
+        for (const item of value.items) out.push(decode(item));
+        return out;
+    }
+    if (tag === 'm') {
+        const out = new Map();
+        nodes.set(value.id, out);
+        for (const [key, entry] of value.entries) out.set(decode(key), decode(entry));
+        return out;
+    }
+    if (tag === 's') {
+        const out = new Set();
+        nodes.set(value.id, out);
+        for (const item of value.items) out.add(decode(item));
+        return out;
+    }
+    if (tag === 'o') {
+        const out = {};
+        nodes.set(value.id, out);
+        for (const key of Object.keys(value.fields)) out[key] = decode(value.fields[key]);
+        return out;
+    }
+    throw new TypeError('State graph unknown tag ' + tag);
 }
 
 export function decodeStateGraph(encoded) {
@@ -88,42 +120,13 @@ export function decodeStateGraph(encoded) {
             for (const key of Object.keys(value)) out[key] = decode(value[key]);
             return out;
         }
-        switch (tag) {
-            case 'u':
-                return undefined;
-            case 'n':
-                return value.v === 'NaN' ? NaN : value.v === 'Inf' ? Infinity : -Infinity;
-            case 'r': {
-                if (!nodes.has(value.id)) throw new TypeError('State graph dangling reference');
-                return nodes.get(value.id);
-            }
-            case 'a': {
-                const out = [];
-                nodes.set(value.id, out);
-                for (const item of value.items) out.push(decode(item));
-                return out;
-            }
-            case 'm': {
-                const out = new Map();
-                nodes.set(value.id, out);
-                for (const [key, entry] of value.entries) out.set(decode(key), decode(entry));
-                return out;
-            }
-            case 's': {
-                const out = new Set();
-                nodes.set(value.id, out);
-                for (const item of value.items) out.add(decode(item));
-                return out;
-            }
-            case 'o': {
-                const out = {};
-                nodes.set(value.id, out);
-                for (const key of Object.keys(value.fields)) out[key] = decode(value.fields[key]);
-                return out;
-            }
-            default:
-                throw new TypeError('State graph unknown tag ' + tag);
+        if (tag === 'u') return undefined;
+        if (tag === 'n') return value.v === 'NaN' ? NaN : value.v === 'Inf' ? Infinity : -Infinity;
+        if (tag === 'r') {
+            if (!nodes.has(value.id)) throw new TypeError('State graph dangling reference');
+            return nodes.get(value.id);
         }
+        return decodeContainer(value, tag, nodes, decode);
     }
 
     return decode(encoded);

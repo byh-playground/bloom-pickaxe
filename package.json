@@ -2,6 +2,7 @@
     "devDependencies": {
         "esbuild": "0.28.2",
         "eslint": "10.13.0",
+        "eslint-plugin-sonarjs": "4.2.1",
         "globals": "16.5.0",
         "playwright": "1.63.0",
         "prettier": "3.9.10",
@@ -11,7 +12,7 @@
     "private": true,
     "scripts": {
         "build:pages": "node scripts/build-pages.mjs",
-        "check": "prettier --check index.html src server .github/workflows scripts test package.json gamekit.lock.json bloom-game.json eslint.config.js && eslint src server scripts test && npm test",
+        "check": "prettier --check index.html src server .github/workflows scripts test package.json gamekit.lock.json bloom-game.json eslint.config.js eslint.bloom.config.mjs && eslint src server scripts test && npm run lint:bloom && npm test",
         "check:pwa": "node scripts/pwa.mjs --check",
         "check:worker": "npx --yes wrangler@4.171.0 deploy --dry-run --outdir /tmp/pickaxe-worker-check",
         "generate:pwa": "node scripts/pwa.mjs",
@@ -19,8 +20,10 @@
         "smoke:relay": "node scripts/smoke-relay.mjs",
         "test": "node --test test/*.test.js",
         "quality:bots": "node scripts/quality-bots.mjs",
-        "quality:captures": "node scripts/quality-captures.mjs"
+        "quality:captures": "node scripts/quality-captures.mjs",
+        "lint:bloom": "node scripts/bloom-lint-changed.mjs",
+        "lint:bloom:all": "node tools/bloom-lint/run.mjs --all"
     },
     "type": "module",
-    "version": "1.6.0"
+    "version": "1.6.1"
 }

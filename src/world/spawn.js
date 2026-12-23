@@ -97,6 +97,114 @@ const anchors = [
     [643, 490],
 ];
 
+function clusterCentres(sectorSeed, starterSector) {
+    const rotation = sectorSeed % anchors.length;
+    const otherAnchors = [0, 1, 2, 3, 4, 6, 7];
+    return starterSector
+        ? [
+              5,
+              otherAnchors[rotation % otherAnchors.length],
+              otherAnchors[(rotation + 3) % otherAnchors.length],
+          ]
+        : [rotation, (rotation + 3) % anchors.length, (rotation + 5) % anchors.length];
+}
+
+function clusterMemberSlot({ x, y, tutorial, random }) {
+    if (Math.hypot(x - worldCenter.x, y - worldCenter.y) < 160) return null;
+    if (passageClearings.some((point) => Math.hypot(x - point.x, y - point.y) < lodeClearance))
+        return null;
+    const depth = Math.max(
+        Math.abs(x - worldCenter.x) / worldCenter.x,
+        Math.abs(y - worldCenter.y) / worldCenter.y,
+    );
+    return {
+        x,
+        y,
+        region: depth > 0.55 ? 0 : depth > 0.22 ? 1 : 2,
+        seed: Math.floor(random() * 2 ** 32),
+        guaranteed: tutorial ? 0 : undefined,
+        tutorial,
+        anchor: true,
+    };
+}
+
+function addCluster(slots, { anchorIndex, clusterIndex, starterSector, originX, originY, random }) {
+    const [ax, ay] = anchors[anchorIndex];
+    const tutorial = starterSector && clusterIndex === 0;
+    const size = [3, 3, 2][clusterIndex];
+    const phase = random() * Math.PI * 2;
+    const centreX = ax + (tutorial ? 0 : (random() - 0.5) * 40);
+    const centreY = ay + (tutorial ? 0 : (random() - 0.5) * 40);
+    // The tutorial cluster is hand-placed west of the starter point
+    // (with starterNeighbor below it forms a 102-119 px triangle), so
+    // a new miner spawns facing a chainable cluster, not inside one.
+    const tutorialSpots = [
+        [155, 476],
+        [104, 368],
+    ];
+    for (let member = 0; member < (tutorial ? tutorialSpots.length : size); member++) {
+        // Triangle (side ~125) for three, a pair 124 apart for two:
+        // surface gaps stay 20-60 px even for large high-tier rocks,
+        // so a miner can always slip between cluster members.
+        const angle = phase + (member * Math.PI * 2) / size;
+        const radius = size === 2 ? 62 : 72;
+        const localX = Math.max(
+            64,
+            Math.min(worldSector.width - 64, centreX + Math.cos(angle) * radius),
+        );
+        const localY = Math.max(
+            64,
+            Math.min(worldSector.height - 64, centreY + Math.sin(angle) * radius),
+        );
+        const slot = clusterMemberSlot({
+            x: originX + (tutorial ? tutorialSpots[member][0] : localX),
+            y: originY + (tutorial ? tutorialSpots[member][1] : localY),
+            tutorial,
+            random,
+        });
+        if (slot) slots.push(slot);
+    }
+}
+
+function lodeForSector(sx, sy) {
+    if (sx === 50 && sy === 2) return copperRegion;
+    if (sx === 50 && sy === 3) return ironLode;
+    if (sx === expeditionGoldSector.x && sy === expeditionGoldSector.y) return goldLode;
+    if (sx === upperGoldSector.x && sy === upperGoldSector.y)
+        return [...upperGoldLode, ...returnCluster];
+    if (sx === 50 && sy === 50) return bossLocal;
+    return null;
+}
+
+function addLode(slots, lode, originX, originY, random) {
+    for (let i = slots.length - 1; i >= 0; i--)
+        if (nearLode(lode, slots[i].x - originX, slots[i].y - originY)) slots.splice(i, 1);
+    for (const slot of lode)
+        slots.push({
+            ...slot,
+            x: originX + slot.x,
+            y: originY + slot.y,
+            seed: Math.floor(random() * 2 ** 32),
+        });
+}
+
+function addStarterNeighbor(slots, originX, originY, sectorSeed) {
+    for (let i = slots.length - 1; i >= 0; i--) {
+        const slot = slots[i];
+        if (
+            !slot.tutorial &&
+            Math.hypot(slot.x - onlineStarter.x, slot.y - onlineStarter.y) < starterClearance
+        )
+            slots.splice(i, 1);
+    }
+    slots.push({
+        ...starterNeighbor,
+        x: originX + starterNeighbor.x,
+        y: originY + starterNeighbor.y,
+        seed: sectorSeed,
+    });
+}
+
 export function sectorSlots(seed, sx, sy) {
     const sectorSeed = (seed ^ Math.imul(sx + 1, 0x9e3779b1) ^ Math.imul(sy + 1, 0x85ebca6b)) >>> 0;
     const random = oreRng(sectorSeed);
@@ -109,111 +217,12 @@ export function sectorSlots(seed, sx, sy) {
     // so the chain break the game is about can actually happen. Members
     // are anchored to their slot so the cluster geometry survives.
     const starterSector = sx === 50 && sy === 2;
-    const rotation = sectorSeed % anchors.length;
-    const otherAnchors = [0, 1, 2, 3, 4, 6, 7];
-    const centres = starterSector
-        ? [
-              5,
-              otherAnchors[rotation % otherAnchors.length],
-              otherAnchors[(rotation + 3) % otherAnchors.length],
-          ]
-        : [rotation, (rotation + 3) % anchors.length, (rotation + 5) % anchors.length];
-    const clusterSizes = [3, 3, 2];
-    centres.forEach((anchorIndex, clusterIndex) => {
-        const [ax, ay] = anchors[anchorIndex];
-        const tutorial = starterSector && clusterIndex === 0;
-        const size = clusterSizes[clusterIndex];
-        const phase = random() * Math.PI * 2;
-        const centreX = ax + (tutorial ? 0 : (random() - 0.5) * 40);
-        const centreY = ay + (tutorial ? 0 : (random() - 0.5) * 40);
-        // The tutorial cluster is hand-placed west of the starter point
-        // (with starterNeighbor below it forms a 102-119 px triangle), so
-        // a new miner spawns facing a chainable cluster, not inside one.
-        const tutorialSpots = [
-            [155, 476],
-            [104, 368],
-        ];
-        for (let member = 0; member < (tutorial ? tutorialSpots.length : size); member++) {
-            // Triangle (side ~125) for three, a pair 124 apart for two:
-            // surface gaps stay 20-60 px even for large high-tier rocks,
-            // so a miner can always slip between cluster members.
-            const angle = phase + (member * Math.PI * 2) / size;
-            const radius = size === 2 ? 62 : 72;
-            const localX = Math.max(
-                64,
-                Math.min(worldSector.width - 64, centreX + Math.cos(angle) * radius),
-            );
-            const localY = Math.max(
-                64,
-                Math.min(worldSector.height - 64, centreY + Math.sin(angle) * radius),
-            );
-            const x = originX + (tutorial ? tutorialSpots[member][0] : localX);
-            const y = originY + (tutorial ? tutorialSpots[member][1] : localY);
-            if (Math.hypot(x - worldCenter.x, y - worldCenter.y) < 160) continue;
-            if (
-                passageClearings.some(
-                    (point) => Math.hypot(x - point.x, y - point.y) < lodeClearance,
-                )
-            )
-                continue;
-            const depth = Math.max(
-                Math.abs(x - worldCenter.x) / worldCenter.x,
-                Math.abs(y - worldCenter.y) / worldCenter.y,
-            );
-            const region = depth > 0.55 ? 0 : depth > 0.22 ? 1 : 2;
-            slots.push({
-                x,
-                y,
-                region,
-                seed: Math.floor(random() * 2 ** 32),
-                guaranteed: tutorial ? 0 : undefined,
-                tutorial,
-                anchor: true,
-            });
-        }
-    });
-    const goldSector = sx === expeditionGoldSector.x && sy === expeditionGoldSector.y;
-    const upperGold = sx === upperGoldSector.x && sy === upperGoldSector.y;
-    const bossSector = sx === 50 && sy === 50;
-    const lode =
-        sx === 50 && sy === 2
-            ? copperRegion
-            : sx === 50 && sy === 3
-              ? ironLode
-              : goldSector
-                ? goldLode
-                : upperGold
-                  ? [...upperGoldLode, ...returnCluster]
-                  : bossSector
-                    ? bossLocal
-                    : null;
-    if (lode) {
-        for (let i = slots.length - 1; i >= 0; i--)
-            if (nearLode(lode, slots[i].x - originX, slots[i].y - originY)) slots.splice(i, 1);
-        for (const slot of lode)
-            slots.push({
-                ...slot,
-                x: originX + slot.x,
-                y: originY + slot.y,
-                seed: Math.floor(random() * 2 ** 32),
-            });
-    }
-    if (sx === 50 && sy === 2) {
-        for (let i = slots.length - 1; i >= 0; i--) {
-            const slot = slots[i];
-            if (
-                !slot.tutorial &&
-                Math.hypot(slot.x - onlineStarter.x, slot.y - onlineStarter.y) < starterClearance
-            )
-                slots.splice(i, 1);
-        }
-        slots.push({
-            ...starterNeighbor,
-            x: originX + starterNeighbor.x,
-            y: originY + starterNeighbor.y,
-            seed: sectorSeed,
-        });
-    }
+    clusterCentres(sectorSeed, starterSector).forEach((anchorIndex, clusterIndex) =>
+        addCluster(slots, { anchorIndex, clusterIndex, starterSector, originX, originY, random }),
+    );
+    const lode = lodeForSector(sx, sy);
+    if (lode) addLode(slots, lode, originX, originY, random);
+    if (starterSector) addStarterNeighbor(slots, originX, originY, sectorSeed);
     if (sx === 50 && sy === 50)
         slots.push({ ...worldCenter, region: 2, seed: sectorSeed, guaranteed: 4, boss: true });
     return slots;

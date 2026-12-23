@@ -5,6 +5,97 @@ import { MineViewWriter } from './view-writer.js';
 
 // 싱글·멀티는 동일한 createMineWorld의 게임 규칙을 사용한다.
 // 로컬 틱과 서버 인풋 봉인만 다른 실행 방식이다.
+
+function practiceView(rt) {
+    const view = rt.world.snapshot();
+    view.player = { ...view.player, id: 'solo', name: rt.guest.nickname };
+    rt.writer.publish(view);
+}
+
+function resetRuntime(rt) {
+    rt.held = { x: 0, y: 0 };
+    rt.dashPending = false;
+    rt.lastInputPulse = -Infinity;
+    if (rt.online) {
+        rt.connection.connect();
+        return;
+    }
+    rt.world?.dispose();
+    rt.world = createMineWorld(rt.seed, { online: false });
+    rt.carry = 0;
+    rt.last = performance.now();
+    rt.writer.reset(true);
+    practiceView(rt);
+}
+
+function pulseRuntime(rt, now) {
+    if (rt.online) {
+        if (rt.connection.send({ ...rt.held, dash: rt.dashPending })) rt.dashPending = false;
+        rt.writer.publish(rt.connection.sample(now));
+        return;
+    }
+    rt.carry += Math.min(80, now - rt.last);
+    rt.last = now;
+    if (rt.carry < tickMs) return;
+    while (rt.carry >= tickMs) {
+        rt.world.step(rt.held);
+        rt.carry -= tickMs;
+    }
+    practiceView(rt);
+}
+
+function pumpRuntime(rt, now = performance.now()) {
+    if (rt.failed) return;
+    try {
+        pulseRuntime(rt, now);
+    } catch (error) {
+        rt.failed = true;
+        clearInterval(rt.timer);
+        rt.io.emit({ type: 'error', message: error.message });
+    }
+}
+
+// Wake on an input edge rather than waiting a second clock. Only
+// GameKit can advance the predicted head, and repeated pointer events
+// cannot run more input wakes per second than the normal relay cadence.
+function pumpInput(rt) {
+    if (rt.connection?.info().phase !== 'online') return;
+    const now = performance.now();
+    if (now - rt.lastInputPulse < rt.pulseMs) return;
+    rt.lastInputPulse = now;
+    pumpRuntime(rt, now);
+}
+
+function commandRuntime(rt, command) {
+    switch (command.type) {
+        case 'axes':
+            rt.held = command.axes;
+            pumpInput(rt);
+            break;
+        case 'dash':
+            if (rt.online && rt.connection.info().phase === 'online') {
+                rt.dashPending = true;
+                pumpInput(rt);
+            } else if (!rt.online) rt.world.dash();
+            break;
+        case 'release':
+            rt.held = { x: 0, y: 0 };
+            rt.dashPending = false;
+            rt.world?.cancelDash();
+            pumpInput(rt);
+            break;
+        case 'emote':
+            rt.connection?.sendEmote(command.id);
+            break;
+        case 'reset':
+            resetRuntime(rt);
+            break;
+        case 'leave':
+            rt.leave = command.leave;
+            break;
+    }
+}
+
 export function createSimulationRuntime(io, options) {
     const writer = new MineViewWriter(io);
     const { mode, seed, guest } = options;
@@ -22,113 +113,32 @@ export function createSimulationRuntime(io, options) {
               onBoundary: (sceneChanged) => writer.reset(sceneChanged),
           })
         : null;
-    let world;
-    let leave = true;
-    let held = { x: 0, y: 0 };
-    let dashPending = false;
-    let last = performance.now();
-    let carry = 0;
-    let lastInputPulse = -Infinity;
-    const pulseMs = 1000 / MINE_RESPONSE_HZ;
-
-    function practiceView() {
-        const view = world.snapshot();
-        view.player = { ...view.player, id: 'solo', name: guest.nickname };
-        writer.publish(view);
-    }
-
-    function reset() {
-        held = { x: 0, y: 0 };
-        dashPending = false;
-        lastInputPulse = -Infinity;
-        if (online) {
-            connection.connect();
-            return;
-        }
-        world?.dispose();
-        world = createMineWorld(seed, { online: false });
-        carry = 0;
-        last = performance.now();
-        writer.reset(true);
-        practiceView();
-    }
-
-    function pulse(now) {
-        if (online) {
-            if (connection.send({ ...held, dash: dashPending })) dashPending = false;
-            writer.publish(connection.sample(now));
-            return;
-        }
-        carry += Math.min(80, now - last);
-        last = now;
-        if (carry < tickMs) return;
-        while (carry >= tickMs) {
-            world.step(held);
-            carry -= tickMs;
-        }
-        practiceView();
-    }
-
-    function pump(now = performance.now()) {
-        if (failed) return;
-        try {
-            pulse(now);
-        } catch (error) {
-            failed = true;
-            clearInterval(timer);
-            io.emit({ type: 'error', message: error.message });
-        }
-    }
-
-    // Wake on an input edge rather than waiting a second clock. Only
-    // GameKit can advance the predicted head, and repeated pointer events
-    // cannot run more input wakes per second than the normal relay cadence.
-    function pumpInput() {
-        if (connection?.info().phase !== 'online') return;
-        const now = performance.now();
-        if (now - lastInputPulse < pulseMs) return;
-        lastInputPulse = now;
-        pump(now);
-    }
-
-    let failed = false;
-    reset();
-    const timer = setInterval(pump, pulseMs);
-
+    const rt = {
+        io,
+        writer,
+        seed,
+        guest,
+        online,
+        connection,
+        world: undefined,
+        leave: true,
+        held: { x: 0, y: 0 },
+        dashPending: false,
+        last: performance.now(),
+        carry: 0,
+        lastInputPulse: -Infinity,
+        pulseMs: 1000 / MINE_RESPONSE_HZ,
+        failed: false,
+        timer: null,
+    };
+    resetRuntime(rt);
+    rt.timer = setInterval(() => pumpRuntime(rt), rt.pulseMs);
     return {
-        command(command) {
-            switch (command.type) {
-                case 'axes':
-                    held = command.axes;
-                    pumpInput();
-                    break;
-                case 'dash':
-                    if (online && connection.info().phase === 'online') {
-                        dashPending = true;
-                        pumpInput();
-                    } else if (!online) world.dash();
-                    break;
-                case 'release':
-                    held = { x: 0, y: 0 };
-                    dashPending = false;
-                    world?.cancelDash();
-                    pumpInput();
-                    break;
-                case 'emote':
-                    connection?.sendEmote(command.id);
-                    break;
-                case 'reset':
-                    reset();
-                    break;
-                case 'leave':
-                    leave = command.leave;
-                    break;
-            }
-        },
+        command: (command) => commandRuntime(rt, command),
         close() {
-            clearInterval(timer);
-            connection?.close({ leave });
-            world?.dispose();
+            clearInterval(rt.timer);
+            connection?.close({ leave: rt.leave });
+            rt.world?.dispose();
         },
     };
 }

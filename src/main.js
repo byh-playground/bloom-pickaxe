@@ -155,6 +155,27 @@ function isLocalhost(hostname) {
     return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
 }
 
+// The relay override exists for local development only; a shared link
+// must never be able to point production players at another server.
+function relayOverride() {
+    const relay = params.get('relay');
+    if (!relay || !isLocalhost(location.hostname)) return null;
+    try {
+        const override = new URL(relay, location.href);
+        if (override.protocol === 'ws:' || override.protocol === 'wss:')
+            override.protocol = override.protocol === 'wss:' ? 'https:' : 'http:';
+        if (override.protocol !== 'http:' && override.protocol !== 'https:') return null;
+        if (override.pathname === '/' || override.pathname === '/multiplayer')
+            override.pathname = '/health';
+        override.search = '';
+        override.hash = '';
+        return override;
+    } catch {
+        // Keep the meta endpoint when the override does not parse.
+        return null;
+    }
+}
+
 function resolveEndpoints() {
     const meta = document.querySelector('meta[name="pickaxe-multiplayer-health"]')?.content;
     let health = null;
@@ -163,25 +184,7 @@ function resolveEndpoints() {
     } catch {
         health = null;
     }
-    // The relay override exists for local development only; a shared link
-    // must never be able to point production players at another server.
-    const relay = params.get('relay');
-    if (relay && isLocalhost(location.hostname)) {
-        try {
-            const override = new URL(relay, location.href);
-            if (override.protocol === 'ws:' || override.protocol === 'wss:')
-                override.protocol = override.protocol === 'wss:' ? 'https:' : 'http:';
-            if (override.protocol === 'http:' || override.protocol === 'https:') {
-                if (override.pathname === '/' || override.pathname === '/multiplayer')
-                    override.pathname = '/health';
-                override.search = '';
-                override.hash = '';
-                health = override;
-            }
-        } catch {
-            // Keep the meta endpoint when the override does not parse.
-        }
-    }
+    health = relayOverride() ?? health;
     if (!health) return null;
     const socket = new URL(health);
     socket.protocol = health.protocol === 'https:' ? 'wss:' : 'ws:';
